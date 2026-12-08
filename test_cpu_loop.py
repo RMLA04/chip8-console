@@ -77,8 +77,9 @@ print(
     and machine.PC == 0x202
 )
 
-# Press key 5
+# Press and release key 5 (FX0A continues on release)
 cpu.set_key(5, True)
+cpu.set_key(5, False)
 
 # Continue with the next instruction
 executed = cpu.run(max_steps=1)

@@ -1,167 +1,165 @@
+"""CHIP-8 console: runs a ROM in a pygame window.
 
-import sys
-import time
-import ctypes
+Usage:
+    python main.py roms/games/pong.ch8
+    python main.py roms/tests/5-quirks.ch8 --ipf 15
+    python main.py roms/games/pong.ch8 --log traces/pong.csv
+    python main.py roms/tests/2-ibm-logo.ch8 --trace
+
+Controls:
+    CHIP-8 keypad      1 2 3 4 / Q W E R / A S D F / Z X C V
+    P                  pause / resume
+    N                  step one instruction (while paused)
+    Backspace          reset (reload the ROM)
+    + / -              more / fewer instructions per frame
+    Esc                quit
+"""
+
+import argparse
+
+import pygame
 
 from chip8.machine import Machine
 from chip8.cpu import CPU
 from chip8.loader import load_font, load_rom
-from chip8.display import print_screen
+
+# Person B's drawing and sound. Until they exist, simple fallbacks are used.
+try:
+    from chip8.display import draw_screen
+except ImportError:
+    draw_screen = None
+
+try:
+    from chip8.sound import start_beep, stop_beep
+except ImportError:
+    def start_beep():
+        pass
+
+    def stop_beep():
+        pass
 
 
-CLOCK_HZ = 1_000_000
-TIMER_HZ = 60
-MAX_INSTRUCTIONS = 100_000
+FPS = 60                 # frames per second; timers also tick at 60 Hz
+DEFAULT_IPF = 11         # instructions per frame (about 660 per second)
+SCALE = 10               # each CHIP-8 pixel is a 10x10 square
+FOREGROUND = (160, 32, 240)   # purple (Team G variant sheet)
+BACKGROUND = (0, 0, 0)        # black
 
-# Physical keyboard key -> CHIP-8 keypad mapping
+# Physical key -> CHIP-8 key. The layout keeps the original 4x4 keypad shape:
+#   1 2 3 C        1 2 3 4
+#   4 5 6 D   <-   Q W E R
+#   7 8 9 E        A S D F
+#   A 0 B F        Z X C V
 KEY_MAP = {
-    ord("1"): 0x1,
-    ord("2"): 0x2,
-    ord("3"): 0x3,
-    ord("4"): 0xC,
-
-    ord("Q"): 0x4,
-    ord("W"): 0x5,
-    ord("E"): 0x6,
-    ord("R"): 0xD,
-
-    ord("A"): 0x7,
-    ord("S"): 0x8,
-    ord("D"): 0x9,
-    ord("F"): 0xE,
-
-    ord("Z"): 0xA,
-    ord("X"): 0x0,
-    ord("C"): 0xB,
-    ord("V"): 0xF,
+    pygame.K_1: 0x1, pygame.K_2: 0x2, pygame.K_3: 0x3, pygame.K_4: 0xC,
+    pygame.K_q: 0x4, pygame.K_w: 0x5, pygame.K_e: 0x6, pygame.K_r: 0xD,
+    pygame.K_a: 0x7, pygame.K_s: 0x8, pygame.K_d: 0x9, pygame.K_f: 0xE,
+    pygame.K_z: 0xA, pygame.K_x: 0x0, pygame.K_c: 0xB, pygame.K_v: 0xF,
 }
 
 
-def read_keyboard():
-    """Read the current physical keyboard state on Windows."""
-    user32 = ctypes.windll.user32
-
-    pressed_keys = set()
-
-    for virtual_key in KEY_MAP:
-        if user32.GetAsyncKeyState(virtual_key) & 0x8000:
-            pressed_keys.add(virtual_key)
-
-    escape_pressed = bool(user32.GetAsyncKeyState(0x1B) & 0x8000)
-
-    return pressed_keys, escape_pressed
-
-
-def update_chip8_keys(cpu, previous_keys, current_keys):
-    """Update CHIP-8 keypad state when physical keys change."""
-
-    for physical_key, chip8_key in KEY_MAP.items():
-        was_pressed = physical_key in previous_keys
-        is_pressed = physical_key in current_keys
-
-        if was_pressed != is_pressed:
-            cpu.set_key(chip8_key, is_pressed)
-
-
-def main():
-    if len(sys.argv) != 2:
-        print("Usage: python main.py <path_to_rom>")
-        return
-
-    rom_path = sys.argv[1]
-
+def new_console(rom_path, trace, log_path):
+    """Build a fresh machine + CPU with the font and ROM loaded (used for reset too)."""
     machine = Machine()
     load_font(machine.memory)
     load_rom(machine.memory, rom_path)
 
     cpu = CPU(machine)
+    cpu.trace_enabled = trace
+    if log_path:
+        cpu.start_log(log_path)
+    return machine, cpu
 
-    print("\nCHIP-8 emulator started.")
-    print(f"Clock: {CLOCK_HZ:,} Hz")
-    print(f"Instruction limit: {MAX_INSTRUCTIONS:,}")
-    print("\nKeyboard mapping:")
-    print("1 2 3 4")
-    print("Q W E R")
-    print("A S D F")
-    print("Z X C V")
-    print("\nPress ESC to stop the emulator.")
 
-    start_time = time.perf_counter()
-    next_timer_tick = start_time + (1 / TIMER_HZ)
+def fallback_draw(surface, display):
+    """Simple drawing used until Person B's draw_screen() is in display.py."""
+    surface.fill(BACKGROUND)
+    for y, row in enumerate(display):
+        for x, pixel in enumerate(row):
+            if pixel:
+                surface.fill(FOREGROUND, (x * SCALE, y * SCALE, SCALE, SCALE))
 
-    executed = 0
-    previous_keys = set()
 
-    try:
-        while executed < MAX_INSTRUCTIONS:
+def main():
+    parser = argparse.ArgumentParser(description="CHIP-8 console")
+    parser.add_argument("rom", help="path to a .ch8 file")
+    parser.add_argument("--ipf", type=int, default=DEFAULT_IPF,
+                        help="instructions per frame (default 11)")
+    parser.add_argument("--trace", action="store_true",
+                        help="print PC, opcode and registers for every instruction")
+    parser.add_argument("--log", metavar="FILE",
+                        help="save every memory address used to a CSV file (week 3)")
+    args = parser.parse_args()
 
-            # Read physical keyboard
-            current_keys, escape_pressed = read_keyboard()
+    pygame.init()
+    surface = pygame.display.set_mode((64 * SCALE, 32 * SCALE))
+    clock = pygame.time.Clock()
+    draw = draw_screen or fallback_draw
 
-            if escape_pressed:
-                print("\nESC pressed. Emulator stopped.")
-                break
+    machine, cpu = new_console(args.rom, args.trace, args.log)
+    ipf = args.ipf
+    paused = False
+    running = True
 
-            # Update CHIP-8 keypad
-            update_chip8_keys(cpu, previous_keys, current_keys)
-            previous_keys = current_keys
+    while running:
+        # 1. Input
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
 
-            # Execute one instruction
-            result = cpu.step()
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                elif event.key == pygame.K_p:
+                    paused = not paused
+                elif event.key == pygame.K_n and paused:
+                    # Step: run exactly one instruction and show it
+                    cpu.trace_enabled = True
+                    cpu.step()
+                    cpu.trace_enabled = args.trace
+                elif event.key == pygame.K_BACKSPACE:
+                    cpu.stop_log()
+                    machine, cpu = new_console(args.rom, args.trace, args.log)
+                elif event.key in (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS):
+                    ipf += 1
+                elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+                    ipf = max(1, ipf - 1)
+                elif event.key in KEY_MAP:
+                    cpu.set_key(KEY_MAP[event.key], True)
 
-            if result:
-                executed += 1
+            elif event.type == pygame.KEYUP and event.key in KEY_MAP:
+                cpu.set_key(KEY_MAP[event.key], False)
 
-            elif not cpu.waiting_for_key:
-                print("\nCPU stopped.")
-                break
+        if not paused:
+            # 2. Run this frame's instructions.
+            #    step() returns False while FX0A waits for a key, so stop early.
+            #    Display wait: the original CHIP-8 drew at most one sprite per
+            #    frame, so the frame also ends right after a DXYN.
+            cpu.drew_sprite = False
+            for _ in range(ipf):
+                if not cpu.step() or cpu.drew_sprite:
+                    break
 
-            # Update timers at 60 Hz
-            now = time.perf_counter()
+            # 3. Timers tick once per FRAME (60 Hz), never once per instruction
+            cpu.tick_timers()
 
-            while now >= next_timer_tick:
-                cpu.tick_timers()
-                next_timer_tick += 1 / TIMER_HZ
-
-            # Pace execution according to the emulated clock
-            target_time = start_time + (cpu.cycles / CLOCK_HZ)
-            remaining = target_time - time.perf_counter()
-
-            if cpu.waiting_for_key:
-                time.sleep(0.001)
-            elif remaining > 0:
-                time.sleep(remaining)
-
+        # 4. Sound: beep while the sound timer is above zero
+        if machine.sound_timer > 0 and not paused:
+            start_beep()
         else:
-            print("\nInstruction limit reached.")
+            stop_beep()
 
-    except KeyboardInterrupt:
-        print("\nEmulator interrupted.")
+        # 5. Draw, then wait so the loop runs at 60 FPS
+        draw(surface, machine.display)
+        state = "PAUSED  " if paused else ""
+        pygame.display.set_caption(f"CHIP-8  {state}ipf={ipf}")
+        pygame.display.flip()
+        clock.tick(FPS)
 
-    finally:
-        # Release all keys when the emulator exits
-        for chip8_key in KEY_MAP.values():
-            cpu.set_key(chip8_key, False)
-
-        print("\nFinal display:")
-        print_screen(machine.display)
-
-        total = cpu.cache_hits + cpu.cache_misses
-
-        print("\nPerformance summary")
-        print("-------------------")
-        print(f"Instructions executed: {executed}")
-        print(f"Total cycles: {cpu.cycles}")
-        print(f"Cache hits: {cpu.cache_hits}")
-        print(f"Cache misses: {cpu.cache_misses}")
-
-        if total:
-            print(f"Cache hit rate: {cpu.cache_hits / total * 100:.2f}%")
-
-        print(f"Delay timer: {machine.delay_timer}")
-        print(f"Sound timer: {machine.sound_timer}")
+    cpu.stop_log()
+    stop_beep()
+    pygame.quit()
 
 
 if __name__ == "__main__":
     main()
-

@@ -26,6 +26,8 @@ check(
 )
 
 cpu.set_key(5, True)
+check("FX0A - Still waiting while key is held", cpu.waiting_for_key)
+cpu.set_key(5, False)
 
 check("FX0A - Capture pressed key", machine.V[1] == 5)
 check("FX0A - Stop waiting", not cpu.waiting_for_key)
@@ -79,6 +81,7 @@ check(
     "FX55 - Store registers",
     machine.memory[0x400:0x403] == [10, 20, 30]
 )
+check("FX55 - I moves past stored registers", machine.I == 0x403)
 
 
 # FX65: Load registers from memory
@@ -86,6 +89,7 @@ machine.V[0] = 0
 machine.V[1] = 0
 machine.V[2] = 0
 
+machine.I = 0x400      # FX55 moved I forward, so point it back at the data
 cpu.execute(0xF265)
 
 check(

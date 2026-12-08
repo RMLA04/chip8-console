@@ -11,6 +11,8 @@ class CPU:
 
         self.waiting_for_key = False
         self.waiting_register = None
+        self.pressed_key = None      # FX0A: key pressed, waiting for its release
+        self.drew_sprite = False     # set by DXYN, cleared by the main loop each frame
 
         # Performance counters
         self.cycles = 0
@@ -21,7 +23,23 @@ class CPU:
         self.cache_capacity = 64
         self.instruction_cache = OrderedDict()
 
-        self.trace_enabled = True
+        # Off by default: printing every instruction makes games far too slow
+        self.trace_enabled = False
+
+        # Week 3: memory access log (one CSV line per instruction)
+        self.log_file = None
+        self.reads = []
+        self.writes = []
+
+    def start_log(self, path):
+        """Log every instruction's PC, opcode and memory addresses to a CSV file."""
+        self.log_file = open(path, "w")
+        self.log_file.write("pc,opcode,reads,writes\n")
+
+    def stop_log(self):
+        if self.log_file:
+            self.log_file.close()
+            self.log_file = None
 
     def fetch(self):
         m = self.machine
@@ -55,6 +73,10 @@ class CPU:
         m = self.machine
         instruction_pc = m.PC
 
+        # The fetch itself reads two bytes of memory
+        self.reads = [instruction_pc, instruction_pc + 1]
+        self.writes = []
+
         opcode = self.fetch()
 
         # Instruction cache lookup
@@ -81,6 +103,13 @@ class CPU:
             )
 
         self.execute(opcode)
+
+        if self.log_file:
+            self.log_file.write(
+                f"{instruction_pc:03X},{opcode:04X},"
+                f"{';'.join(f'{a:03X}' for a in self.reads)},"
+                f"{';'.join(f'{a:03X}' for a in self.writes)}\n"
+            )
 
         # Base instruction cost
         instruction_cycles = 1
@@ -288,6 +317,8 @@ class CPU:
         # DXYN: Draw sprite
         elif opcode & 0xF000 == 0xD000:
             self.draw_sprite(x, y, n)
+            # Display wait: the main loop ends the frame after a draw
+            self.drew_sprite = True
 
         # EX9E: Skip if key VX is pressed
         elif opcode & 0xF0FF == 0xE09E:
@@ -307,18 +338,13 @@ class CPU:
         elif opcode & 0xF0FF == 0xF007:
             m.V[x] = m.delay_timer
 
-        # FX0A: Wait for key press
+        # FX0A: Wait for a key press AND release, store the key in VX
+        # The CPU pauses (step() returns False) until set_key() sees the
+        # release, like the original COSMAC VIP.
         elif opcode & 0xF0FF == 0xF00A:
             self.waiting_for_key = True
             self.waiting_register = x
-
-            # Check whether a key is already pressed
-            for key in range(16):
-                if m.keys[key]:
-                    m.V[x] = key
-                    self.waiting_for_key = False
-                    self.waiting_register = None
-                    break
+            self.pressed_key = None
 
         # FX15: Set delay timer
         elif opcode & 0xF0FF == 0xF015:
@@ -344,6 +370,7 @@ class CPU:
             if m.I < 0 or m.I + 2 >= len(m.memory):
                 raise ValueError("BCD memory address out of bounds")
 
+            self.writes += [m.I, m.I + 1, m.I + 2]
             m.memory[m.I] = value // 100
             m.memory[m.I + 1] = (value // 10) % 10
             m.memory[m.I + 2] = value % 10
@@ -355,6 +382,10 @@ class CPU:
 
             for i in range(x + 1):
                 m.memory[m.I + i] = m.V[i]
+                self.writes.append(m.I + i)
+
+            # Original CHIP-8: I moves past the registers it stored
+            m.I = (m.I + x + 1) & 0xFFF
 
         # FX65: Load V0 through VX from memory
         elif opcode & 0xF0FF == 0xF065:
@@ -363,6 +394,10 @@ class CPU:
 
             for i in range(x + 1):
                 m.V[i] = m.memory[m.I + i]
+                self.reads.append(m.I + i)
+
+            # Original CHIP-8: I moves past the registers it loaded
+            m.I = (m.I + x + 1) & 0xFFF
 
         else:
             raise ValueError(
@@ -377,10 +412,19 @@ class CPU:
 
         self.machine.keys[key] = 1 if pressed else 0
 
-        if pressed and self.waiting_for_key:
+        if not self.waiting_for_key:
+            return
+
+        if pressed and self.pressed_key is None:
+            # Remember the key, but keep waiting for its release
+            self.pressed_key = key
+
+        elif not pressed and key == self.pressed_key:
+            # Released: now store it and let the CPU continue
             self.machine.V[self.waiting_register] = key
             self.waiting_for_key = False
             self.waiting_register = None
+            self.pressed_key = None
 
     def draw_sprite(self, x, y, height):
         """Draw an 8-pixel-wide sprite and detect collisions."""
@@ -403,6 +447,7 @@ class CPU:
                 )
 
             sprite = m.memory[address]
+            self.reads.append(address)
 
             for bit in range(8):
                 if sprite & (0x80 >> bit):
