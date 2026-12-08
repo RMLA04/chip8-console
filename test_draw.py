@@ -1,18 +1,12 @@
-"""Quick test for DXYN: drawing, edge clipping, and the collision flag.
+"""Quick test for DXYN: drawing, edge clipping, start wrapping and the collision flag.
 
-Run from the repo folder (the one that contains the chip8 folder):
+Run from the repo folder:
     python test_draw.py
 """
 
 from chip8.machine import Machine
-from chip8.cpu import draw_sprite
-
-
-def print_screen(m):
-    """Print the 64x32 screen as text: '#' = on, '.' = off."""
-    for row in m.display:
-        print("".join("#" if p else "." for p in row))
-    print()
+from chip8.cpu import CPU
+from chip8.loader import load_font
 
 
 def count_on(m):
@@ -20,29 +14,42 @@ def count_on(m):
     return sum(sum(row) for row in m.display)
 
 
-m = Machine()
+def new_cpu():
+    m = Machine()
+    load_font(m.memory)
+    cpu = CPU(m)
+    cpu.trace_enabled = False
+    return m, cpu
 
-# The font is not loaded yet, so put the character "0" at 0x050 by hand
-m.memory[0x050:0x055] = bytes([0xF0, 0x90, 0x90, 0x90, 0xF0])
 
-m.V[0] = 62    # x: near the right edge, so only 2 columns fit
-m.V[1] = 5     # y
-m.I = 0x050
+all_ok = True
 
-# ---- Test 1: draw once ----
-draw_sprite(m, 0, 1, 5)
-print("After first draw:")
-print_screen(m)
-print("VF =", m.V[0xF], "(expected 0)")
-print("Pixels on =", count_on(m), "(expected 7)")
+
+def check(name, got, want):
+    global all_ok
+    ok = got == want
+    all_ok = all_ok and ok
+    print(f"{'PASS' if ok else 'FAIL'}  {name}: got {got}, want {want}")
+
+
+# ---- Test 1: clipping at the right edge ----
+# Font "0" at 0x050 drawn at x = 62: only 2 columns fit, so 7 pixels are on
+m, cpu = new_cpu()
+m.V[0], m.V[1], m.I = 62, 5, 0x050
+cpu.execute(0xD015)
+check("clip at right edge, pixels on", count_on(m), 7)
+check("clip at right edge, VF", m.V[0xF], 0)
+
+# ---- Test 2: drawing again erases it and sets VF ----
+cpu.execute(0xD015)
+check("erase, pixels on", count_on(m), 0)
+check("erase, VF", m.V[0xF], 1)
+
+# ---- Test 3: the starting position wraps (VX = 66 -> x = 2) ----
+m, cpu = new_cpu()
+m.V[0], m.V[1], m.I = 66, 33, 0x050
+cpu.execute(0xD011)                     # one row: 1111 0000
+check("start wraps, pixel at (x=2, y=1)", m.display[1][2], 1)
+
 print()
-
-# ---- Test 2: draw again at the same place, so it should erase ----
-draw_sprite(m, 0, 1, 5)
-print("After second draw:")
-print("VF =", m.V[0xF], "(expected 1)")
-print("Pixels on =", count_on(m), "(expected 0)")
-print()
-
-ok = m.V[0xF] == 1 and count_on(m) == 0
-print("PASS" if ok else "FAIL")
+print("ALL PASS" if all_ok else "SOME TESTS FAILED")
