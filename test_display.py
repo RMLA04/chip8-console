@@ -1,23 +1,34 @@
 
-from chip8.display import print_screen
+import pygame
 
-# Create an empty 64 x 32 screen
-display = [
-    [0 for x in range(64)]
-    for y in range(32)
-]
+from chip8.display import draw_screen
 
-# Draw a small test pattern
-display[2][2] = 1
-display[2][3] = 1
-display[2][4] = 1
+pygame.init()
 
-display[3][2] = 1
-display[3][4] = 1
+surface = pygame.display.set_mode((640, 320))
+pygame.display.set_caption("CHIP-8 Display Test")
 
-display[4][2] = 1
-display[4][3] = 1
-display[4][4] = 1
+# Create an empty 64x32 screen
+display = [[0 for _ in range(64)] for _ in range(32)]
 
-# Print the screen
-print_screen(display)
+# Draw a simple pattern
+display[5][5] = 1
+display[5][6] = 1
+display[6][5] = 1
+display[10][10] = 1
+display[15][20] = 1
+
+running = True
+clock = pygame.time.Clock()
+
+while running:
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+
+    draw_screen(surface, display)
+
+    pygame.display.flip()
+    clock.tick(60)
+
+pygame.quit()
