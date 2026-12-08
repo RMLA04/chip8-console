@@ -144,6 +144,10 @@ class CPU:
                 for _ in range(32)
             ]
 
+        # 0NNN: Ignore (machine code routine on the original hardware)
+        elif opcode & 0xF000 == 0x0000:
+            pass
+
         # 1NNN: Jump
         elif opcode & 0xF000 == 0x1000:
             m.PC = nnn
@@ -190,48 +194,56 @@ class CPU:
             # 8XY1: VX = VX OR VY
             elif n == 0x1:
                 m.V[x] |= m.V[y]
+                m.V[0xF] = 0
 
             # 8XY2: VX = VX AND VY
             elif n == 0x2:
                 m.V[x] &= m.V[y]
+                m.V[0xF] = 0
 
             # 8XY3: VX = VX XOR VY
             elif n == 0x3:
                 m.V[x] ^= m.V[y]
+                m.V[0xF] = 0
 
             # 8XY4: VX = VX + VY, VF = carry
             elif n == 0x4:
                 result = m.V[x] + m.V[y]
-                m.V[0xF] = 1 if result > 0xFF else 0
+                flag = 1 if result > 0xFF else 0
                 m.V[x] = result & 0xFF
+                m.V[0xF] = flag          # flag written last, so 8FY4 ends with the flag
 
             # 8XY5: VX = VX - VY, VF = NOT borrow
             elif n == 0x5:
                 vx = m.V[x]
                 vy = m.V[y]
 
-                m.V[0xF] = 1 if vx >= vy else 0
+                flag = 1 if vx >= vy else 0
                 m.V[x] = (vx - vy) & 0xFF
+                m.V[0xF] = flag
 
-            # 8XY6: Shift VX right, VF = least significant bit
+            # 8XY6: VX = VY shifted right, VF = bit shifted out
             elif n == 0x6:
-                value = m.V[x]
-                m.V[0xF] = value & 0x1
+                value = m.V[y]
+                flag = value & 0x1
                 m.V[x] = value >> 1
+                m.V[0xF] = flag
 
             # 8XY7: VX = VY - VX, VF = NOT borrow
             elif n == 0x7:
                 vx = m.V[x]
                 vy = m.V[y]
 
-                m.V[0xF] = 1 if vy >= vx else 0
+                flag = 1 if vy >= vx else 0
                 m.V[x] = (vy - vx) & 0xFF
+                m.V[0xF] = flag
 
-            # 8XYE: Shift VX left, VF = most significant bit
+            # 8XYE: VX = VY shifted left, VF = bit shifted out
             elif n == 0xE:
-                value = m.V[x]
-                m.V[0xF] = (value >> 7) & 0x1
+                value = m.V[y]
+                flag = (value >> 7) & 0x1
                 m.V[x] = (value << 1) & 0xFF
+                m.V[0xF] = flag
 
             # 8XYF: Team G custom division
             # VX = VX / VY
@@ -264,6 +276,10 @@ class CPU:
         # ANNN: Set I = NNN
         elif opcode & 0xF000 == 0xA000:
             m.I = nnn
+
+        # BNNN: Jump to NNN + V0
+        elif opcode & 0xF000 == 0xB000:
+            m.PC = nnn + m.V[0]
 
         # CXNN: Random number AND NN
         elif opcode & 0xF000 == 0xC000:
@@ -370,6 +386,12 @@ class CPU:
         """Draw an 8-pixel-wide sprite and detect collisions."""
 
         m = self.machine
+
+        # Read the start position BEFORE resetting VF (matters for DF..)
+        # The start wraps around the screen; pixels past the edge are clipped
+        start_x = m.V[x] % 64
+        start_y = m.V[y] % 32
+
         m.V[0xF] = 0
 
         for row in range(height):
@@ -384,8 +406,8 @@ class CPU:
 
             for bit in range(8):
                 if sprite & (0x80 >> bit):
-                    screen_x = m.V[x] + bit
-                    screen_y = m.V[y] + row
+                    screen_x = start_x + bit
+                    screen_y = start_y + row
 
                     # Keep drawing within screen boundaries
                     if screen_x < 64 and screen_y < 32:

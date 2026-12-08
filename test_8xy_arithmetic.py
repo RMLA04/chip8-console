@@ -63,7 +63,8 @@ def test_8xy5_subtract_with_borrow():
 
 
 def test_8xy6_shift_right():
-    result, flag = run_instruction(0x8126, 0b00000101, 0)
+    # Brief: VX = VY shifted right, so the value goes in VY
+    result, flag = run_instruction(0x8126, 0, 0b00000101)
     assert result == 0b00000010
     assert flag == 1
 
@@ -81,7 +82,8 @@ def test_8xy7_reverse_subtract_with_borrow():
 
 
 def test_8xye_shift_left():
-    result, flag = run_instruction(0x812E, 0b10000001, 0)
+    # Brief: VX = VY shifted left, so the value goes in VY
+    result, flag = run_instruction(0x812E, 0, 0b10000001)
     assert result == 2
     assert flag == 1
 
