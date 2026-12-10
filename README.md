@@ -4,7 +4,7 @@ COMP 3021 Computer Architecture, Fall 2026 – Final Project
 
 ## Team
 - Person A (CPU): Adolat Gharibshoeva
-- Person B (Console / I/O):
+- Person B (Console / I/O): Farahnoz Ahmadkhonova
 
 ## How to run
 (to be added)
