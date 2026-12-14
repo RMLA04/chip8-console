@@ -1,0 +1,4 @@
+game,IC,arithmetic/logic,data transfer,control,cycles,CPI,CPU time (s),taken jumps/skips,load-use stalls,pipeline cycles,pipeline CPI,speedup
+br8kout,50424,18157,3875,28392,98769,1.9588,0.0988,26029,0,102486,2.0325,0.9637
+snake,25710,10784,2155,12771,44778,1.7417,0.0448,11130,18,47992,1.8667,0.933
+tank,47406,24166,3571,19669,92396,1.949,0.0924,14637,401,77085,1.6261,1.1986
