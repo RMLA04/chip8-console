@@ -6,6 +6,17 @@ COMP 3021 Computer Architecture, Fall 2026 – Final Project
 
 - **Person A (CPU):** Adolat Gharibshoeva
 - **Person B (Console / I/O):** Farahnoz Ahmadkhonova
+- **Performance analysis (shared):** Adolat (instruction counts, CPI, pipeline), Farahnoz (cache simulator, AMAT)
+
+## Submission contents
+
+| Item | Location |
+|---|---|
+| Emulator source code | `chip8/`, `main.py` |
+| Performance report (5 pages) | `report/Team G performance report.pdf` (and `.docx`) |
+| Extra instruction test program (8XYF) | `tests/8xyf_test.ch8`, explained in `tests/8xyf_test.txt` |
+| Arcade Day poster | `poster/CHIP8_Arcade_Day_Poster.pdf` |
+| Web version (bonus) | `web/index.html` |
 
 ## GitHub Repository
 
@@ -81,13 +92,25 @@ The computer keyboard is mapped to the original 16-key CHIP-8 keypad as follows:
 | + / - | Increase / decrease instructions per frame |
 | Esc | Quit the emulator |
 
-### Tank game controls
+### Game controls
 
-| Computer keyboard | Action |
+| Game | How to start | Keys |
+|---|---|---|
+| Br8kout | Starts by itself | A = paddle left, D = paddle right |
+| Snake | Press W, A, S or D | W = up, A = left, S = down, D = right |
+| Tank | Press F | A / D = Player 1's shot, W / S = Player 2's shot, F = fire |
+| Dodge | Press any key | A = left, D = right |
+| Mastermind | Any key for the rules, S to start | W / S = choose row, A / D = choose symbol, R = random first column, V = submit guess, 4 = rules |
+
+Only Tank and Mastermind use sound; Br8kout, Snake and Dodge never set the sound timer.
+
+### Test program controls
+
+| Test program | Keys |
 |---|---|
-| A / D | Adjust Player 1's shot |
-| W / S | Adjust Player 2's shot |
-| F | Fire |
+| `5-quirks.ch8` | Press 1 to choose the CHIP-8 platform |
+| `6-keypad.ch8` | 1 = EX9E test, 2 = EXA1 test, 3 = FX0A test |
+| `7-beep.ch8` | Hold C (keypad B) to beep |
 
 ## 4. Command-Line Options
 
@@ -131,9 +154,29 @@ Options can be combined:
 python main.py roms/games/snake.ch8 --ipf 15 --log analysis/snake.csv --seconds 120
 ```
 
-## 5. Week 3 Cache Performance Analysis
+## 5. Week 3 Performance Analysis
 
-The project includes a separate cache simulator that analyzes memory access traces collected from the games.
+The three games analysed are Br8kout, Snake and Tank. Each trace in `analysis/` (`br8kout.csv`, `snake.csv`, `tank.csv`) was recorded during 2 minutes of play:
+
+```bash
+python main.py roms/games/br8kout.ch8 --log analysis/br8kout.csv --seconds 120
+```
+
+Each line holds the PC, the opcode, and every memory address the instruction read or wrote (including the 2-byte fetch).
+
+### Instruction counts, CPI and pipeline (Person A)
+
+```bash
+python analysis/cpi_pipeline.py analysis/br8kout.csv analysis/snake.csv analysis/tank.csv
+```
+
+This counts instructions in three groups (arithmetic/logic, data transfer, control), computes CPI and CPU time with the brief's cycle costs and a 1 MHz clock, and estimates a 5-stage pipeline (2 lost cycles per taken jump or skip, 1 stall per load-use). The cycle costs come from `instruction_cycles()` in `chip8/cpu.py`, so the emulator and the analysis always agree.
+
+Outputs: `analysis/results_cpi.csv`, `analysis/instruction_mix.png`, `analysis/cpi.png`.
+
+### Cache simulation (Person B)
+
+The project includes a separate cache simulator that analyzes the memory access traces collected from the games.
 
 ### Step 1: Generate cache simulation results
 
@@ -197,6 +240,18 @@ python analysis/cache_sim.py --test
 
 The project includes Python tests for CPU instructions, arithmetic, keyboard input, timers, sound, display and cycle counting.
 
+Check every rule from the brief's instruction table (16 checks):
+
+```bash
+python test_spec.py
+```
+
+Check DXYN drawing, clipping and collisions:
+
+```bash
+python test_draw.py
+```
+
 Run the Team G custom instruction test:
 
 ```bash
@@ -217,7 +272,19 @@ Its expected results and instruction explanation are provided in:
 
 `tests/8xyf_test.txt`
 
-## 7. Project Structure
+The emulator also passes the Timendus test programs in `roms/tests/`: IBM logo, corax+, flags, quirks (6/6) and keypad.
+
+## 7. Web Version (bonus)
+
+`web/index.html` is the same emulator ported to JavaScript. It runs in any browser, including on a phone, with nothing to install: open the file, or use the shared link.
+
+- All five games, the test programs and the 8XYF test are built in, and any `.ch8` file can be loaded.
+- Keyboard controls as above, plus an on-screen keypad for phones.
+- A "How to play" box shows each game's start key and controls, and outlines the keys it uses on the keypad.
+- A live CPU panel shows PC, I, SP, the timers and V0 to VF while a game runs.
+- It follows the same rules as the Python emulator. Run on the same 12 programs with the same random numbers, both emulators produced identical screens and registers.
+
+## 8. Project Structure
 
 ```text
 chip8-console/
@@ -239,6 +306,9 @@ chip8-console/
 │   └── 8xyf_test.txt
 │
 ├── analysis/
+│   ├── br8kout.csv, snake.csv, tank.csv   (traces)
+│   ├── cpi_pipeline.py
+│   ├── results_cpi.csv
 │   ├── cache_sim.py
 │   ├── run_cache_sweep.py
 │   ├── plot_cache_results.py
@@ -247,12 +317,24 @@ chip8-console/
 │   ├── best_cache_configs.csv
 │   └── performance charts
 │
+├── web/
+│   └── index.html
+│
+├── report/
+│   ├── Team G performance report.pdf
+│   └── Team G performance report.docx
+│
+├── poster/
+│   └── CHIP8_Arcade_Day_Poster.pdf
+│
+├── test_*.py
 ├── main.py
+├── variant.md
 ├── README.md
 └── requirements.txt
 ```
 
-## 8. Team G Custom Instruction
+## 9. Team G Custom Instruction
 
 The project implements the additional instruction `8XYF`.
 
@@ -260,4 +342,4 @@ The project implements the additional instruction `8XYF`.
 - `VF = remainder`.
 - If `VY = 0`, both `VX` and `VF` are set to `0xFF`.
 
-The standalone CHIP-8 test program verifies normal division, exact division, division by zero and the special case where `X = F`.
+The standalone CHIP-8 test program verifies normal division (17 / 5 and 200 / 7), division by zero (200 / 0) and the special case where `X = F`. It shows `003 002`, `255 255`, `028 004` and `001` on screen.
