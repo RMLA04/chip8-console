@@ -4,6 +4,7 @@ Usage:
     python main.py roms/games/pong.ch8
     python main.py roms/tests/5-quirks.ch8 --ipf 15
     python main.py roms/games/pong.ch8 --log traces/pong.csv
+    python main.py roms/games/snake.ch8 --log analysis/snake.csv --seconds 120
     python main.py roms/tests/2-ibm-logo.ch8 --trace
 
 Controls:
@@ -89,6 +90,8 @@ def main():
                         help="print PC, opcode and registers for every instruction")
     parser.add_argument("--log", metavar="FILE",
                         help="save every memory address used to a CSV file (week 3)")
+    parser.add_argument("--seconds", type=float,
+                        help="quit automatically after this many seconds of play")
     args = parser.parse_args()
 
     pygame.init()
@@ -100,6 +103,8 @@ def main():
     ipf = args.ipf
     paused = False
     running = True
+    frames_played = 0
+    max_frames = int(args.seconds * FPS) if args.seconds else None
 
     while running:
         # 1. Input
@@ -142,6 +147,11 @@ def main():
 
             # 3. Timers tick once per FRAME (60 Hz), never once per instruction
             cpu.tick_timers()
+
+            # --seconds: stop after exactly that much play (pauses don't count)
+            frames_played += 1
+            if max_frames and frames_played >= max_frames:
+                running = False
 
         # 4. Sound: beep while the sound timer is above zero
         if machine.sound_timer > 0 and not paused:
