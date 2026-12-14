@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHIP-8 Console, Team G</title>
+<meta name="claude:search" content="A playable CHIP-8 emulator in the browser: pick a game such as Breakout, Snake or Tank and play it with the keyboard or an on-screen 16-key keypad. A retro console look with purple pixels on black, live CPU registers, pause, step, reset and speed controls. Also runs CHIP-8 test programs and any .ch8 file you load.">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0b14;
+    --panel: #18131f;
+    --line: #2d2438;
+    --text: #ece6f4;
+    --muted: #9a8fab;
+    --purple: #a020f0;
+    --purple-soft: #3a1857;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
+  h1 span { color: var(--purple); }
+  .sub { color: var(--muted); font-size: 13px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; }
+  @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .screen-box { position: relative; }
+  canvas {
+    width: 100%; aspect-ratio: 2 / 1; display: block; background: #000;
+    image-rendering: pixelated; border-radius: 6px;
+    border: 1px solid var(--line);
+  }
+  .overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--text); font-size: 15px; pointer-events: none;
+  }
+  .overlay b { background: rgba(14,11,20,.85); border: 1px solid var(--purple); padding: 6px 14px; border-radius: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  select, button, label.file {
+    background: #221a2c; color: var(--text); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 12px; font: inherit; cursor: pointer;
+  }
+  button:hover, select:hover, label.file:hover { border-color: var(--purple); }
+  button.on { background: var(--purple-soft); border-color: var(--purple); }
+  label.file input { display: none; }
+  .speed { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .speed input { accent-color: var(--purple); width: 110px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 8px; min-height: 19px; }
+  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .keypad button {
+    padding: 0; height: 46px; font-size: 17px; font-weight: 600; touch-action: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;
+  }
+  .keypad button small { font-size: 10px; color: var(--muted); font-weight: 400; }
+  .keypad button.down { background: var(--purple); border-color: var(--purple); }
+  .keypad button.down small { color: #f3e6ff; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 14px 0 8px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  .regs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px 8px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; }
+  .regs span b { color: var(--muted); font-weight: 400; }
+  .state { font: 12.5px/1.6 ui-monospace, Consolas, monospace; }
+  .state b { color: var(--muted); font-weight: 400; }
+  .keys-help { font-size: 13px; color: var(--muted); }
+  .keys-help kbd {
+    font: 12px ui-monospace, Consolas, monospace; color: var(--text);
+    background: #221a2c; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px;
+  }
+  footer { margin-top: 18px; color: var(--muted); font-size: 12px; }
+  footer a { color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>CHIP-8 <span>Console</span></h1>
+    <div class="sub">COMP 3021 Computer Architecture · Team G · Adolat Gharibshoeva &amp; Farahnoz Ahmadkhonova</div>
+  </header>
+
+  <div class="layout">
+    <div>
+      <div class="panel">
+        <div class="screen-box">
+          <canvas id="screen" width="64" height="32" aria-label="CHIP-8 screen"></canvas>
+          <div class="overlay" id="overlay"></div>
+        </div>
+        <div class="row">
+          <select id="romSelect" aria-label="Choose a program"></select>
+          <label class="file">Load .ch8<input type="file" id="fileInput" accept=".ch8,.c8,.bin"></label>
+          <button id="pauseBtn">Pause</button>
+          <button id="stepBtn" title="Run one instruction (while paused)">Step</button>
+          <button id="resetBtn">Reset</button>
+          <button id="soundBtn" class="on">Sound on</button>
+          <span class="speed">Speed <input type="range" id="ipf" min="1" max="40" value="11"><span id="ipfLabel">11</span>/frame</span>
+        </div>
+        <div class="hint" id="hint"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Keypad</h2>
+      <div class="keypad" id="keypad"></div>
+      <h2>CPU</h2>
+      <div class="state" id="state"></div>
+      <div class="regs" id="regs"></div>
+      <h2>Keyboard</h2>
+      <div class="keys-help">
+        Keypad on <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> / <kbd>Q</kbd>…<kbd>R</kbd> / <kbd>A</kbd>…<kbd>F</kbd> / <kbd>Z</kbd>…<kbd>V</kbd><br>
+        <kbd>P</kbd> pause · <kbd>N</kbd> step · <kbd>Backspace</kbd> reset · <kbd>+</kbd>/<kbd>-</kbd> speed
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Same rules as our Python emulator: the original COSMAC VIP behaviour (VF reset, VY shifts, clipping, display wait, FX55/FX65 move I, FX0A waits for release) plus Team G's 8XYF. Games from the <a href="https://johnearnest.github.io/chip8Archive/">CHIP-8 Archive</a>; test programs by Timendus (<a href="https://github.com/Timendus/chip8-test-suite">chip8-test-suite</a>, GPL-3.0).
+  </footer>
+</div>
+
+<script>
+// ===================== The CHIP-8 machine and CPU =====================
+// Mirrors chip8/machine.py and chip8/cpu.py from our Python emulator.
+
+const FONT = [
+  0xF0,0x90,0x90,0x90,0xF0, 0x20,0x60,0x20,0x20,0x70, 0xF0,0x10,0xF0,0x80,0xF0, 0xF0,0x10,0xF0,0x10,0xF0,
+  0x90,0x90,0xF0,0x10,0x10, 0xF0,0x80,0xF0,0x10,0xF0, 0xF0,0x80,0xF0,0x90,0xF0, 0xF0,0x10,0x20,0x40,0x40,
+  0xF0,0x90,0xF0,0x90,0xF0, 0xF0,0x90,0xF0,0x10,0xF0, 0xF0,0x90,0xF0,0x90,0x90, 0xE0,0x90,0xE0,0x90,0xE0,
+  0xF0,0x80,0x80,0x80,0xF0, 0xE0,0x90,0x90,0x90,0xE0, 0xF0,0x80,0xF0,0x80,0xF0, 0xF0,0x80,0xF0,0x80,0x80
+];
+const FONT_START = 0x050, PROGRAM_START = 0x200;
+
+class Chip8 {
+  constructor(rom) {
+    this.memory = new Uint8Array(4096);
+    this.memory.set(FONT, FONT_START);
+    this.memory.set(rom, PROGRAM_START);
+    this.V = new Uint8Array(16);        // V0..VF, 8 bits each
+    this.I = 0;                         // index register
+    this.PC = PROGRAM_START;            // program counter
+    this.stack = [];                    // return addresses
+    this.delayTimer = 0;
+    this.soundTimer = 0;
+    this.display = new Uint8Array(64 * 32);  // display[y * 64 + x]
+    this.keys = new Uint8Array(16);
+    this.waitingForKey = false;         // FX0A
+    this.waitingRegister = 0;
+    this.pressedKey = null;             // FX0A: pressed, waiting for release
+    this.drewSprite = false;            // display wait: one draw per frame
+    this.instructions = 0;
+  }
+
+  // One fetch / decode / execute cycle. Returns false while FX0A waits.
+  step() {
+    if (this.waitingForKey) return false;
+
+    // Fetch: two bytes, high byte first, then PC += 2
+    const op = (this.memory[this.PC] << 8) | this.memory[this.PC + 1];
+    this.PC = (this.PC + 2) & 0xFFF;
+
+    // Decode
+    const x = (op >> 8) & 0xF, y = (op >> 4) & 0xF, n = op & 0xF;
+    const nn = op & 0xFF, nnn = op & 0xFFF;
+    const V = this.V;
+
+    // Execute
+    switch (op >> 12) {
+      case 0x0:
+        if (op === 0x00E0) this.display.fill(0);                      // clear
+        else if (op === 0x00EE) this.PC = this.stack.pop();           // return
+        break;                                                        // 0NNN ignored
+      case 0x1: this.PC = nnn; break;                                 // jump
+      case 0x2: this.stack.push(this.PC); this.PC = nnn; break;      // call
+      case 0x3: if (V[x] === nn) this.PC += 2; break;                 // skip if ==
+      case 0x4: if (V[x] !== nn) this.PC += 2; break;                 // skip if !=
+      case 0x5: if (V[x] === V[y]) this.PC += 2; break;               // skip if VX == VY
+      case 0x6: V[x] = nn; break;                                     // set
+      case 0x7: V[x] = (V[x] + nn) & 0xFF; break;                     // add, no carry
+      case 0x8: this.alu(x, y, n); break;
+      case 0x9: if (V[x] !== V[y]) this.PC += 2; break;               // skip if VX != VY
+      case 0xA: this.I = nnn; break;
+      case 0xB: this.PC = (nnn + V[0]) & 0xFFF; break;                // jump to NNN + V0
+      case 0xC: V[x] = Math.floor(Math.random() * 256) & nn; break;   // random
+      case 0xD: this.draw(x, y, n); this.drewSprite = true; break;
+      case 0xE:
+        if (nn === 0x9E && this.keys[V[x] & 0xF]) this.PC += 2;       // skip if pressed
+        if (nn === 0xA1 && !this.keys[V[x] & 0xF]) this.PC += 2;      // skip if not pressed
+        break;
+      case 0xF: this.misc(x, nn); break;
+    }
+    this.instructions++;
+    return true;
+  }
+
+  // 8XYn: arithmetic and logic. The flag is always written LAST.
+  alu(x, y, n) {
+    const V = this.V, vx = V[x], vy = V[y];
+    let flag;
+    switch (n) {
+      case 0x0: V[x] = vy; break;
+      case 0x1: V[x] = vx | vy; V[0xF] = 0; break;                    // VF reset
+      case 0x2: V[x] = vx & vy; V[0xF] = 0; break;
+      case 0x3: V[x] = vx ^ vy; V[0xF] = 0; break;
+      case 0x4: flag = vx + vy > 0xFF ? 1 : 0; V[x] = (vx + vy) & 0xFF; V[0xF] = flag; break;
+      case 0x5: flag = vx >= vy ? 1 : 0; V[x] = (vx - vy) & 0xFF; V[0xF] = flag; break;
+      case 0x6: flag = vy & 1; V[x] = vy >> 1; V[0xF] = flag; break;  // shift VY
+      case 0x7: flag = vy >= vx ? 1 : 0; V[x] = (vy - vx) & 0xFF; V[0xF] = flag; break;
+      case 0xE: flag = (vy >> 7) & 1; V[x] = (vy << 1) & 0xFF; V[0xF] = flag; break;
+      case 0xF:                                                       // Team G: division
+        if (vy === 0) { V[x] = 0xFF; V[0xF] = 0xFF; }
+        else { const rem = vx % vy; V[x] = Math.floor(vx / vy); V[0xF] = rem; }
+        break;
+    }
+  }
+
+  // DXYN: XOR an 8 x N sprite from memory[I] at (VX, VY). Start wraps, edges clip.
+  draw(x, y, height) {
+    const startX = this.V[x] % 64, startY = this.V[y] % 32;          // read before VF reset
+    this.V[0xF] = 0;
+    for (let row = 0; row < height; row++) {
+      const py = startY + row;
+      if (py >= 32) break;
+      const sprite = this.memory[(this.I + row) & 0xFFF];
+      for (let col = 0; col < 8; col++) {
+        const px = startX + col;
+        if (px >= 64) break;
+        if ((sprite >> (7 - col)) & 1) {
+          const i = py * 64 + px;
+          if (this.display[i]) this.V[0xF] = 1;                       // collision
+          this.display[i] ^= 1;
+        }
+      }
+    }
+  }
+
+  // FXNN: timers, keys, I and memory
+  misc(x, nn) {
+    const V = this.V, m = this.memory;
+    switch (nn) {
+      case 0x07: V[x] = this.delayTimer; break;
+      case 0x0A: this.waitingForKey = true; this.waitingRegister = x; this.pressedKey = null; break;
+      case 0x15: this.delayTimer = V[x]; break;
+      case 0x18: this.soundTimer = V[x]; break;
+      case 0x1E: this.I = (this.I + V[x]) & 0xFFF; break;
+      case 0x29: this.I = FONT_START + (V[x] & 0xF) * 5; break;
+      case 0x33: m[this.I] = Math.floor(V[x] / 100); m[this.I + 1] = Math.floor(V[x] / 10) % 10; m[this.I + 2] = V[x] % 10; break;
+      case 0x55: for (let i = 0; i <= x; i++) m[(this.I + i) & 0xFFF] = V[i]; this.I = (this.I + x + 1) & 0xFFF; break;
+      case 0x65: for (let i = 0; i <= x; i++) V[i] = m[(this.I + i) & 0xFFF]; this.I = (this.I + x + 1) & 0xFFF; break;
+    }
+  }
+
+  // Keyboard: FX0A finishes when the pressed key is RELEASED
+  setKey(key, pressed) {
+    this.keys[key] = pressed ? 1 : 0;
+    if (!this.waitingForKey) return;
+    if (pressed && this.pressedKey === null) this.pressedKey = key;
+    else if (!pressed && key === this.pressedKey) {
+      this.V[this.waitingRegister] = key;
+      this.waitingForKey = false;
+      this.pressedKey = null;
+    }
+  }
+
+  // One frame (1/60 s): up to ipf instructions, then the timers tick once
+  frame(ipf) {
+    this.drewSprite = false;
+    for (let i = 0; i < ipf; i++) {
+      if (!this.step() || this.drewSprite) break;
+    }
+    if (this.delayTimer > 0) this.delayTimer--;
+    if (this.soundTimer > 0) this.soundTimer--;
+  }
+}
+
+// ===================== The console: screen, keys, sound, loop =====================
+if (typeof document !== "undefined") {
+  const ROMS = [{"name": "Br8kout", "kind": "game", "hint": "A / D move the paddle \u00b7 this game has no sound", "data": "Ep/8/ICiAt3BAO6iBNuhAO6iA2ACYQWHAIYQ1nFxCG84jxdPABIXcAJvEI8HTwASFQDuIgV9BCIFAO4iBX38IgUA7oCAQAFo/0D/aAFawCJTAO6AsHD7YfiAEnAFogPQoQDuIguLlIqEIgtLAGkBSz9p/0oAaAFKH2j/TwEiQ0ofIoUA7gDgax5qFCIFIgsiEQDu/gc+ABKTbgT+FQDubR5sHmtAah3JAUkAaf9o/yIFIgsiEWAH4KEiO2AJ4KEiMyJjIpMStQ=="}, {"name": "Snake", "kind": "game", "hint": "W A S D steer, any key to start \u00b7 this game has no sound", "data": "FtaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYJCQ8JDgkOCQ4GCAgIBg4JCQkODggOCA4OCA4ICAcICwkHCQkPCQkOBAQEDgMBAQkGCQoMCgkICAgIDgiNioiIiQ0LCQkGCQkJBg4JCQ4IBgkJCwYOCQkOCQcIBgEODgQEBAQJCQkJBgkJCgoECIqKioUJCQYJCQkJBwEGDgIECA4ABwkJBwgOCQkOAAYICAYBBwkJBwAGCwwGAgQOBAQHCQ8BBggOCQkJBAAEBAQEAAQECAgJCg4JBAQEBAQADwqKioAOCQkJAAYJCQYOCQ4ICAcJDwEBAAoMCAgABwwDDgQOBAQCAAkJCQcACQkKBAAKioUFAAoEBAoACQcBBgAPAgQPAAAAAAgICAgACA4BBgAEAAAOAAAACAAIAAUPhQ+FBAgICAQIBAQECAAKBAoAAAQOBAAAAAAAAADz5y+BwEAgJBfvwAQEF4fG5jYXAwMDgAwMDh4WNjZsdHRo4CQcHh8TE5GemJCAgIDA4MjLiw8NjOz+YAP0dCQGJ+ZGBxPzYADyseLCw+FgASAy0oPiwtGistBhomHj4oLx4rNRIcKCseOBEeHCgrHTgAAKW88VWBUIJgYwAAAPMe8GWFAKQEbgUwACXo0SVxBUUWcQFFJnEBRStx/0Utcf9zAVNAFbwA7v4ecP8wABXoAO55AaIE+R75HoCggbDxVQDugpCC1aIE8h7yHvFlAO59Acc/yB8A7mEAYgBjAEAAFjpw/3EBMQoWNmEAcgEyChY2YgBzATAAFiLxKWo32rXyKWox2rXzKWor2rUA7gDgffvwhYrQiwBKABZqSwAWZnr/e/8WWIDQ8HWMAGClYZlkCmUIZgMlsmClYaNkBmUFZg4lsoDQaw4mGGClYalkB2UFZhYlsoDAaxYmGP8KAOBgAGEAYgBjAGQAZQBmAGcAb0CiBPdVf/8/ABa0FtZBAdeBJhAXmGwEF1hsAxdYbAIXWGwBF1hsAG0EaiBrEGkAJhBgBGEGYgxjBKU/0wxx/3MI8h4xABbsYKVhh2QKZQRmEiWyYKVhkWQIZRxmGCWy/wpPBWwETwdsA08IbAJPCWwBYAAA4EACFzAmAqIC0BFvBUwCFzrvoRbGbwdMARdE76EWym8ITAQXTu+hFs5vCUwDF1jvoRbSTAF6AUwCewFMA3r/TAR7/0pAagBLIGsASv9qP0v/ax8l8mEAbwCiAtqxTwFhAWAAmnBwAZuAcAFAAha+QQEmTqIC14EXJg=="}, {"name": "Tank", "kind": "game", "hint": "W / S and A / D aim, F fires \u00b7 beeps when it fires", "data": "EwGAoEABGiR+gX6AWCR+gX4AAChcOhQAAIJVChQoUKpBglUiSBJEqkEAMFw/DwEAAAAAAAAAAQIAAAAAwPd+HxMQCBdggDBgHwcFBPsEksKCBfoCAQAAAIKCAgTkGAQCAuQcAvkCHD9IhfqKRXVEOiMdEQ7IKP8A/AL6AQGBgAAAqMABHr9EiPqIRHZF+iI9EQ4HAYBwTiUlIkCiFZUSL/AAgGAQCMg4FAykVFjwAAD8/DAwMDAwMDB4SOzMhMzM7PzczMzY8ODg8NjYwMDAwADAwAAAAAAAAAAAAAcdAC0oOB0AhygBAAAAABIkNkhZanuKmai1wc3X4enw9vr9//8lFQDgJZXMCHz8fAiCwIJEgSCDYGIAbQBDABM1ghRPAXJMc/9utI4nPwETM2C0ggUTJRMZblqOJU8BE0FgtIIHgCaABqLq8B7wZWIAg1CCBI30c/9DABNbE09gHYBVjQSAwIHQotzxVXz8fQKIwIhEaQCiAoGAg2BiAGcAQwATmYIUTwFyTHP/brSOJz8BE5dgtIIFE4kTfW5ajiVPAROlYLSCB4AmgAai6vAe8GViAINQggSH9HP/QwATvxOzYCCAVYcEgcCBlI7QjnU/ARPZogLRcXcBE8l4AXkBbgiOlz8BE3V9+6IF3NbMCHz8fDeCwIJEgSCDYGIAbQBDABQZghRPAXJMc/9utI4nPwEUF2C0ggUUCRP9blqOJU8BFCVgtIIHgCaABqLq8B7wZWIAg1CCBI30c/9DABQ/FDNgHYBVjQSAwIHQouHxVXz8fQKIwIhEaQCiAoGAg2BiAGcAQwAUfYIUTwFyTHP/brSOJz8BFHtgtIIFFG0UYW5ajiVPARSJYLSCB4AmgAai6vAe8GViAINQggSH9HP/QwAUoxSXYCCAVYcEgcCBlI7QjnU/ARS9ogLRcXcBFK14AXkBbgiOlz8BFFl9+6IL3NbAAaLm8FUmrygzJh1gZPAV8AcwABTfNAMU9aLm8GVwAaLm8FUU1TQCFQWi3vBlcAGi3vBVFQ+i4/BlcAGi4/BVJlETAwDubBltAWUPoilgBNzffAj1HnD/MAAVH2wZbRBgBdzffAj1HnD/MAAVMWAe8BXwBzAAFUFsAW0EZQeisGAC3Nd8B/UecP8wABVRbAVtDWAy8BXwBzAAFWVgAtzXfAj1HnD/MAAVbWAy8BXwBzAAFX1gCvAY3NdgyPAV8AcwABWNAO5sAMS0xQp1BsYEdgGIwIhEgYCDYGIAbQBDABXJghRPAXJMc/9utI4nPwEVx2C0ggUVuRWtblqOJU8BFdVgtIIHgCaABqLq8B7wZWIAg1CCBI30c/9DABXvFeNgIIBVjQSiAtzRfQFuII7XTwEWBRX3fAFuQI7HTwEWERWhoueAQIFgglDyVQDuohF8/H373NhgBfAV8AcwABYpNAMWOaIR3NgWT2AK8BiiGdzYYAXwFfAHMAAWRaIh3NgA7gDgbAxtBqLe8GWDAKLZ8zOi2fJl8Cnc1XwF8Snc1XwF8inc1XwQouPwZYMAotnzM6LZ8mXwKdzVfAXxKdzVfAXyKdzVbA5tEqIF3NZsKaIL3NZgyPAV8AcwABanAO5hAYASotxAAKLh9GWHMIZAogNw/3H40BInn2AF4KF2AWAI4KF2/2AH4KF3AWAJ4KF3/0e1ZwBH/2e0RmVmAUYAZmRgDuChFwXwBzAAFvcnz2AD8BUWySefoubwZWEBgBKKAKLcQACi4WAD8B6AcIFg8VVoAGkAblqOdU8BFzVgtIcHYQEXN2EAgHaABqLq8B7wZWIAg2CCBIn0c/9DABdRF0WAdoAGoupiFoIF8h7wZWIAg2CCBIj0c/9DABdvF2MxARd5gIBoAIgFOgEXhaLcZARl/BeLouFk+2X88WWMAI0QjESNVKIDcP9x+NASAO5sD20BotbyZfAp3NV8BfEp3NV8BfIp3NV8CqLT8mXwKdzVfAXxKdzVfAXyKdzVAO5sD20BotbyZYMAhBCFIKLW9zOi1vJl8ync1fAp3NV8BfQp3NXxKdzVfAX1KdzV8inc1XwKotPyZYMAhBCFIKLT9jOi0/Jl8ync1fAp3NV8BfQp3NXxKdzVfAX1KdzV8inc1QDuZgBnAGsAZQCAjk8AGFNh/4AThgU/ABhRYAGMBWUBGF2GBD8BGF18AWUBgJ5PABh1Yf+AE4cFPwAYc2D/jQVlARh/hwQ/ARh/ff9lAUz/bD9MQGwAbiCO108BZQBuB47XTwEYt24Ojsc/ARi3bjKOx08BGLduIY7FPwFlAG4ejsc/AWUAbwBFABjBogLc0SjdNAAY22CAiwQ/AHn/8AcwABjPYAHwFRg5AO6A8GQDTR8A7jAAGO1kAADuotzxZYDFPwAZAWIDgCQ/AGQBGQluA44FTwFkATQBGSWB1T8AGR1iAoEkPwAA7hklbgKOFU8BAO6i4fFlgMU/ABk5YgOAJD8AZAIZQW4DjgVPAWQCNAIZXYHVPwAZVWICgSQ/AADuGV1uAo4VTwEA7qLn8mWEII4Qg8CDBIEwg+BiAGoAQwAZjYIUTwFyTHP/brSOJz8BGYtgtIIFGX0ZcW5ajiVPARmZYLSCB4AmgAai6vAe8GViAINAggSK9HP/QwAZsxmnYCCARYoEjtCOp08BGcVkAwDuZAAA7g=="}, {"name": "Dodge", "kind": "game", "hint": "W A S D move, any key to start \u00b7 this game has no sound", "data": "oir1ZQDg/wc/ABIG8xUAxM8/ojPfJeShcP3loXADojDQE08AEgb/ChIAIBwABgcJIHD4cNjouHA="}, {"name": "Mastermind", "kind": "game", "hint": "Keypad digits to guess, W A S D R V to play \u00b7 beeps at the end of a round", "data": "HC8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2Z3dxt0uqlCRJUmpq8iZxUlpikSRJEkpilydJF0u/AD8APzw8PDw8LDw8PCQ8PDwkLDw8JCQ8AAAgADAAMCAwMDgoOCgQKDA4GBAQOCg4KDgQODg4OBA4EBwiHCAgICAgICAgICAgICAgID4iIiI+CAgIKhwIHyCqoKquoJ8fIKqgpKqgnz//////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEAAQKCgAAAAUPBQ8FBQ4JBwoCCgQKCAYLDQsHBAQAAAACBAQEAggEBAQICgQKAAAABA4EAAAAAAQIAAAOAAAAAAAABAICBAgIBgsJDQYCBgICAg4BBggPDgEGAQ4JCQ8BAQ8IDgEOBggOCQYPAQEBAQYJBgkGBgkHAQYABAAEAAAEAAQEAQIEAgEIBAIECAAPAA8ADgEGAAQGCQsIBwYJDwkJDgkOCQ4HCAgIBw4JCQkOBwgOCAcPCA8ICAcICwkGCQkPCQkOBAQEDgEBAQkGCQoMCgkICAgIDwkPCQkJCQ0LCQkGCQkJBg4JDggIBgkLBgIOCQ8KCQcIBgEODgQEBAQJCQkJBgoKCgoECQkJDwkJCQYJCQoKBAQEDwIECA8GBAQEBgQEAgEBDAQEBAwECgAAAAAAAAAPAgUFJFU1MNICBBTlkgS0VZDSAgIFRPIEJFR0lO/z09Pf9QUkVTUyBBTlkNIEtFWSBUTw1BRFZBTkNFIFRPDU5FWFQgU0NSRUVO/yBNQVNURVJNSU5EDUlTIEEgR0FNRSBPRg1TS0lMTCwgTE9HSUMsDUFORCBMVUNL/0RFU0lHTkVEIEFORA1QUk9HUkFNTUVEDUJZICBXSUxMSUFNDSAgICBET05ORUxMWf9IRUxQOg0gIFBSRVNTICc0Jw1GT1IgUlVMRVMgT1INJ1MnIFRPIFNUQVJU/1RISVMgVkVSU0lPTg1VU0VTIFNZTUJPTFMNSU5TVEVBRCBPRg1DT0xPUkVEIFBFR1P/WU9VIEhBVkUgMTENQ0hBTkNFUyBUTw1HVUVTUyBUSEUNSElEREVOIENPREX/VVNFIFVQLCBET1dOLA1MRUZULCBSSUdIVA0oVywgUywgQSwgRCkNVE8gUExBWf9VUCBBTkQgRE9XTg1DSE9PU0UgVEhFDUNPREUgUk9X/0xFRlQgLyBSSUdIVA1DSE9PU0UgVEhFIDgNQ09ERSBTWU1CT0xTDShDT0xPUiBQRUdTKf9VU0UgJ1InIEtFWQ1UTyBTRVQgRklSU1QNQ09MVU1OIFRPDVJBTkRPTSBDT0RF/1BSRVNTIFRIRQ0nVicgS0VZIFRPDVNVQk1JVCBZT1VSDUNPREUgR1VFU1P/Q0xVRVMgV0lMTA1TSE9XIEJBU0VEDU9OIFlPVVINQ09ERSBHVUVTU/8nQkxBQ0snIENMVUUNICBQRUdTIE1FQU4NUklHSFQgUk9XLA1SSUdIVCBTWU1CT0z/J1dISVRFJyBDTFVFDSAgUEVHUyBNRUFODVJJR0hUIFNZTUJPTCwNV1JPTkcgUk9X/0NPTlRJTlVFDVVOVElMIENPREUNR1VFU1NFRCBPUg1GSU5BTCBNT1ZF/yBBTEwgR1VFU1MNU1lNQk9MUyBNVVNUDSBCRSBVTklRVUUNUEVSIENPTFVNTiH/pK4A7qTLAO6kzwDupPgA7qUoAO6lWQDupYUA7qW3AO6l5ADuphMA7qYzAO6mZwDuppYA7qbCAO6m6wDupxwA7qdNAO6ndwDuAAAAAAAAAAD//////////////////////20AKsmiBmAA8FXwVfBV8FUA4KJmYAFhAdAVokhgCGEBYgZjBSv/omZgOWEB0BVgAGEBYgorp/AKQAgA7ihHAO5jAgDggDBhAWIBK6dgAWEyYhorp/AKQAgYZ3MBMxIYSQDuAOCiZmABYQE+AdAVokhgCE4BYARhAWIGYwUr/6JmYDlhAT4B0BViAGYAZwJ9AWEAZRCiBvYe8R7wZYsOOwCLBKKJ+x7XU3UEcQExBBibdgR3BXIBUtAYl33/ZQhiAGcCTgF9AU0AGOmiMvIe8GWLDou+omv7HtdUdwVyAVLQGM1lDWIAZwNNABkJoj3yHvBliw6if/se11J3BXIBUtAY704Bff9nOmUQYQCioddTdQRxATEEGRVNACtFAO6H3od+hnA3AIfUagB3AohweP9lD6Kz2FVhAGwQogb2HvBliQCLDjsAiwSEgGUPorMqBTMHGX2iifse18N7/Uv9axWiifse18N5/0n/aQeiBvYe+h6AkPBVMwkZo6KJ+x7Xw3sDSxhrAKKJ+x7Xw3kBSQhpAKIG9h76HoCQ8FUzBRnN1FV6/0r/agOiBvYe+h7wZYkAiw47AIsEfPxMDGwchcB1/6Kz1FUzCBn31FV6AUoEagCiBvYe+h7wZYkAiw47AIsEfARMIGwQhcB1/6Kz1FVDDBoDQw0aAzMPGVMA7mP/YQBiAW4GkeDUVZHgcgGR4GEAcQFgBiwlYAXgoYMAYAjgoYMAYAfgoYMAYAngoYMAYA3goYMAYA/goYMAYAzgoYMAQ/8aDWEBghJCANRVAO5qAIbehm5qAGgAZwCiBvYe+h7wZYkAogJhAPBlUJAaf5GgeAFRoHcBcQExBBpxegE6BBpjojL9HoCA8FWiPf0egHDwVQDuagCG3oZuagBuAKIG9h76HvBliQCBoHEB8GWQkG4BcQExBBq1egE6AxqnAO5qAMkHYQCRoBrhogLxHvBlcQGQkBrLGs+iAvoegJDwVXoBOgQaywDuagDJB2EAkaAbCaIG8R7wZXEBkJAa8xr3ogb6HoCQ8FV6AToEGvMA7qfu9VVhAGMUZByiBvYe8R7wZYIOMgCCBKKJ8h7TQ3MEcQExBBsjp+71ZQDuZAplCGIAomvyHtRUdAVyBDIUG0tkC2UNYgCif/Ie1FJ0BXICMgobX2QKZRJrAKKJ+x7UU3QFewM7DBtzZAplFqKJ+x7UU3QFewM7GBuFAO6izvAe8B7wHvAe8B7RJQDut6an7vVVYwCEEHT7gA6ADoUAgFArpfMe8GVA/xvVQA2BQEANcgYwDSuVcwFxBRu3p+71ZQDuAO5gAGEAp/bQH3AIQEBxD0BAYAAxHhvjqAXQEnAIMEAb9QDuhACFEGYAZwHUUfcedgF0CJYgdQGWIIQAliCDdZYgZgAzABwHAO7wFfAHMAAcJwDuKAduAChph96HfjcAh9R3AWUJorjXViklaAAzDxyBKp0+ARxrAOBgEWEBYgErp2ABYTJiGiun8Apj8ByBKldj8E0KHH+G3oZuogb2HvNl81V9AUMMKEeD1EMNKvFNCxyTOAQcMX3/bgEoaWQ6ZRBhAKKh1FN1BHEBMQQcoWE8YhBjAGQAogL0HnQB8GWDDoMEoonzHtEjcgQ0BByzYTpiEKKk0S9IBKK+OASixmA5YQfQGDgEHQ99AWEAbwmP1U8AYQFvCY/VTwB99oDQ8CliO2MB0jWAEPApYjZjAUEB0jVgAvAYYgAr3WAFLCVyATIKHRXwChwv"}, {"name": "8XYF test (Team G)", "kind": "test", "hint": "Shows 003 002 / 255 255 / 028 004 / 001", "data": "AOBsAm0CahFrBYq/jvAiTnwEiuAiTmwCfQhqyGsAir+O8CJOfASK4CJObAJ9CGrIaweKv47wIk58BIrgIk5sAn0IbwlrAo+/ivAiThJMo/D6M/Jl8Cnc1XwF8Snc1XwF8inc1XwFAO4="}, {"name": "IBM logo", "kind": "test", "hint": "First 6 instructions", "data": "AOCiKmAMYQjQH3AJojnQH6JIcAjQH3AEolfQH3AIombQH3AIonXQHxIo/wD/ADwAPAA8ADwA/wD//wD/ADgAPwA/ADgA/wD/gADgAOAAgACAAOAA4ACA+AD8AD4APwA7ADkA+AD4AwAHAA8AvwD7APMA4wBD5QXiAIUHgQGAAoAH4wHn"}, {"name": "corax+", "kind": "test", "hint": "Opcode checks", "data": "EgpgAQDuYAISvgDgaDNrG6Xd2LRoO6Xh2LRoAGkEaghrAWUqZiulndi0pdnZtKWJNiqljTYrpYnatGsGpaHYtKXZ2bSliUUqpY1FK6WJ2rRrC6Wl2LSl2dm0pYlVYKWNVVCliWMHZAdTQKWJ2rRrEKWt2LSl2dm0pYl2/0YqpY3atHsFpbXYtKXZ2bSliZVgpY2VsKWJ2rRoDWkRahVrAaWV2LSl2dm0pY0SrqWJ2rR7BaWZ2LSl2dm0YAAiAqWNQAClidq0ewWlkdi0pcnZtKWNQAKliTAA2rR7BaWx2LSlkdm0pYllKmcAh1BHKqWN2rR7BaWx2LSlldm0pYlmC2cqh2FHK6WN2rRoGmkeaiJrAaWx2LSlmdm0pYlmeGcfh2JHGKWN2rR7BaWx2LSlndm0pYlmeGcfh2NHZ6WN2rR7BaWx2LSlodm0pYlmjGeMh2RHGKWNZjVnG4dkN1CliTY1pYmGZDZqpYnatHsFpbHYtKWl2bSliWaMZ3iHZUfspY3atHsFpbHYtKWt2bSliWZ4Z4yHZ0fspY3atGgnaStqL2sBpbHYtKWp2bSliWYPhmZGB6WN2rR7BaWx2LSlydm0pYlm4IZuRsCljdq0ewWlzdi0panZtKWG8WWljTCqpYkxVaWJ2rR7BaXN2LSlpdm0pYZgAGEw8VWlhvBlgQClh/BlpY0wMKWJMQClidq0ewWlzdi0pZ3ZtKWGZon2M/JlpYkwARReMQMUXjIHFF6lhmZB9jPyZaWJMAAUXjEGFF4yBRRepYZmBPYz8mWliTAAFF4xABReMgQUXqWN2rRoNGk4ajxrAaXN2LSlydm0pYlmBPYe2rR7BaXN2LSltdm0bgj+KfRlhQCGEIcggBGAIYAxgEFAABTKYQ+BAjEAFMptCP0p8mVQUBTKUWAUylJwFMptAP0p8mWAU4FjgnOAEYAhpY0wABTMpYnatHsFpcXYtKXR2bRmKmcA9hX3B6WNRyoU7vYV9wc3KqWJ2rR7BaXB2LSl2dm0YQBi/2MAZP9sAKWJfAFMQBUsxqWBYYJixlqDYYRigCCAQTGlYAEzWmABQAAVKhUGpY3atHsFpdXYtKXZ2bSljWb/dgo2CaWJhmY2BKWJZv9gCoYENgmliYZmNgSliWb/hm6GZjZ/pYmGZoZuNn6liWYFdvY2+6WJZgWGBTb7pYlmBYBnMPulidq0FYSqVQAAoECgAKDAgOCgoODAQEDg4CDA4OBgIOCg4CAg4MAgwGCA4ODgIEBA4OCg4ODgIMBAoOCgwOCg4OCAgODAoKDA4MCA4OCAwIDgQEBAAKCgQKBAoKAKrqJCOBgIuA=="}, {"name": "flags", "kind": "test", "hint": "VF after every 8XYn", "data": "EqBgAOChEgRwAUAQAO4SBPxlInZBAADugBAidkIAAO6AICJ2QwAA7oAwInZEAADugEAidkUAAO6AUCJ2RgAA7oBgInZHAADugHAidkgAAO6AgCJ2SQAA7oCQInZKAADugKAidksAAO6AsCJ2TAAA7oDAInYA7qVl8B7d5H0EAO6laY7Qju6O7v4e2rR6BQDupWaSwKVjewHas3oEe/8A7gDgajJrG6YX2rRqOqYb2rRtAG4ApgUiEGoWawBhD20BIoBjD28Ug/FvAGIyghGO8Gw/IpCC4GwAIpCCMGwfIpB6BW0CIoBjD28Ug/JvAGIyghKO8GwCIpCC4GwAIpCCMGwEIpB7BWoAbQMigGMPbxSD828AYjKCE47wbD0ikILgbAAikIIwbBsikHoFbQQigG8UjxSE8GMPbxSD9G+qYjKCFI7wbEEikILgbAAikIIwbCMikIJAbAAikHoBbQUigG8UjxWE8GMUbw+D9WUKbwqF9YXwb6piMoIVNQFvAo7wbCMikILgbAEikIIwbAUikIJAbAEikHsFagBtBiKAbzyP9oPwb6piPIImjvBsHiKQguBsACKQgjBsACKQegVtByKAbwqPF4TwYw9vFIP3ZQpvCoX3hfBmCoZnh/BvqmIPYTKCFzUBbwI2AG8CNwFvAo7wbCMikILgbAEikIIwbAUikIJAbAEikHoBbQ4igG8yj/6D8G+qYjKCLo7wbGQikILgbAAikIIwbAAikG0AbhCmCyIQahZrEGFkbQQigG/IjxSE8GNkb8iD9G+qYsiCFI7wbCwikILgbAEikIIwbCwikIJAbAEikHoBbQUigG9fjxWE8GNfb2SD9W+qYl+CFY7wbPsikILgbAAikIIwbPsikIJAbAAikHsFagBtBiKAbz2P9oPwb6piPYImjvBsHiKQguBsASKQgjBsASKQegVtByKAb2mPF4TwY2lvZIP3b6piaYIXjvBs+yKQguBsACKQgjBs+yKQgkBsACKQegFtDiKAb7yP/oPwb6pivIIujvBseCKQguBsASKQgjBsASKQbQBuG6YRIhBqFmsbbQ8igHr/bQ4igKVSYRDxHmCq8FWlYvBlggBsqiKQpVJvEP8eYFXwVaVi8GWCAGxVIpAVUAAAAAAAAAAAAAAAAAAAAAAAoMCAoECg4KCg4MBAQODgIMDg4GAg4KDgICDgwCDA4IDg4OAgICDg4KDg4OAg4ECg4KDA4KDg4ICA4MCgoMDgwIDg4IDAgGCAoGCg4KCg4EBA4GAgIMCgwKCggICA4ODgoKDAoKCg4KCg4MCgwIBAoOBgwKDAoGDAIMDgQEBAoKCgYKCgoECgoODgoECgoKCgQEDgYIDgAAAAAADgAAAAAABASCxoaIwANCxwcIwAZHhIPHAACq6iQjgYCLg="}, {"name": "quirks", "kind": "test", "hint": "Press 1 for CHIP-8", "data": "EwxgAOChEgRwAUAQAO4SBGUAoiLxVaKC8VUSIkMB0BIiAgAA9R71HvUe9R7xZWMA8xX0BzQAEkSobdASZAr0FWQBg0NkDuSeElJFABJSdf8SHGQP5J4SYJUgEmB1ARIchlBkCuShEoBkAHIBdAHknhJ4hkB2/xKAVCASbHL/EjIiAgAA9h72HvYe9h5kAvQe8WVkEIBBoprxVQAA/GUjAkEAAO6AECMCQgAA7oAgIwJDAADugDAjAkQAAO6AQCMCRQAA7oBQIwJGAADugGAjAkcAAO6AcCMCSAAA7oCAIwJJAADugJAjAkoAAO6AoCMCSwAA7oCwIwJMAADugMAjAgDuqHHwHt3kfQQA7gDgof/wZUABE4BAAhOIQAQTkEADE5htBm4CqR0inG0KbgqpKyKcbQpuD6k0IpxtCm4UqUEinCNwYKlhEWICEhAA4G0KbgKpUyKcbRJuDKlfIpxtEm4RqWginCNwYKlhS2IBEhBqMmsbqeXatGo6qenatADuqFxgAfBVE56oXGAC8FUTnqhcYATwVROeqFxgA/BVIgIA4Khc8GUwARPIJ4ZgATMAYABvBo8lTwBgAG8GjydPAGAGqF3wVRQuJ7RgATMAYABvA48lTwBgAG8DjydPAGAGqF3wVQD/AOAoAGEBMwBhAG8DjyVPAGEAbwOPJ08AYQaoXfBlQAYUKDEGFBBgBhQoMAAUHEEAYANBAWAFMAEUKEEAYARBAWACqF3wVQD+AOCp1GAcYR3QFmAWYQLQEoXwYCLQEobwAOCp1GA9YQXQFmADYQTQEofwYQrQEojwAOBgbmEy0BZgKGER0BKJ8GA00BKJ9GEX0BKJ9GAo0BKJ9GAARQBgAVVgYAZVcGAGVYBgBjkEYAeoXvBVqFzwZUABFVYA/wDgqdRgPGE90BZgNmEC0BKF8GBC0BKG8ADgqdRgfWEF0BZgA2EE0BKH8GEK0BKI8ADgYK5hUtAWYChhEdASifBgNNASifRhF9ASifRgKNASifRhAEUAYQFVYGEGVXBhBlWAYQY5BGEHqF7wZTAGFRxBBhVQYAgVUDAHFShBBxVQYAgVUDEGFTBgCBVQMQcVOGAIFVAwARVEQQFgAkEAYAQwABVQQQFgBUEAYAOoXvBVAP4A4G0BbgGpcSKcZQBvD4ACTwBlAWYAbw+AAU8AZgFnAG8PgANPAGcBqFzwZahyMAEVjkUBqG8VkkUAqG9qO2sC2rOpqEUBqaVVYKnFVXCpym0qbgEinG0BbgapeiKcYAFhAmIDYwRkBahf9FVgC2EMYg2oX/JV8GWFAPBlhgCoXPBlqHJhAEABFexAAhX8QAQV/EADFew1BBX6NgUV+KhvFfphARYKNQsWCjYLFgiobxYKYQFqO2sH2rOppUULqahBAanFbSpuBiKcbQFuC6mBIpyoXPFlqHIwARY2QQGobzACFj5BA6hvMAQWRkEEqG8wAxZOQQOob2o7awzas6moQQGppUEGqaxBBKmxQQWptkECqbtBA6nAbSpuCyKcbQFuEKmLIpyoXPJlqHIwARaKQgGobzACFpJCAqhvMAQWmkICqG8wAxaiQgOob2o7axHas6moQgGppUIEqbFCBam2QgKpu0IDqcBCBqnFQgepykIIqc9tKm4QIpxtAW4VqZQinGWAZghnAWgghW6J8IeGjPCoXPBlqHIwARb2NQCobzACFv5FAKhvMAQXBkUAqG8wAxcONQCobzUAFxw5AahyPAGochckOQCocjwAqHJqO2sW2rOpqEUAqaVVcKnFbSpuFSKcbQFuGqmdIpxgmG6cvgCoXPBlqHIwARdWRQCobzACF141AKhvMAQXZjUAqG8wAxduRQCob2o7axvas6moRQGppW0qbhoinPAKIgITDCfkqdr2Zanh9RVlHtARPwAXomA29geGZoZmgGV1/zUAF5KCRIP0/gc+ABeQAO4n5Kna9mWFVqnh9RVlHtARPwAX0mAg9geGZoZmgGV1/zUAF8KCRIP0/gc+ABfAAO5gCGEAYg+p7dAf8h5wCDA4F/pgCHEPMR4X7ADuYBBhAGIgqqHQEPIecBAwcBgWYBBxEDFAGAip2vZlgASBFIVWqePQEnAIMDwYJqnh0BJwATBAGDD1FWUP0BI/ABhKYGz2B4ZmgGV1/zUAGDyCRIP0/gc+ABg6AO4AAAAAAAAAAAAAAAAAAAAAAMDAoMCAoECg4KCg4MBAQODgIMDg4GAg4KDgICDgwCDA4IDg4OAgICDg4KDg4OAg4ECg4KDA4KDg4ICA4MCgoMDgwIDg4IDAgGCAoGCg4KCg4EBA4GAgIMCgwKCggICA4ODgoKDAoKCg4KCg4MCgwIBAoOBgwKDAoGDAIMDgQEBAoKCgYKCgoECgoODgoECgoKCgQEDgYIDgAAAAAADgAAAAAABABgsDgAYQA0wGFQOYaEw0VJRoWCx4QGRwXAAIlDRITGiYJAAMlHR8aDxwmDRITGgAEJSIZJg0SExoAA4NA4gOEgOQaEw0VJR4LHBEPHgACJRcZDg8cGAADJRYPEQsNIwAgECUcDx0PHgAXDxcZHCMADhMdGichCxMeAA0WExoaExgRAB0SExAeExgRABQfFxoTGBEAGRgAGRAQAB0WGSEAFhwPHQASHA8dAAwZHhIAGBkYDwAPHBwCAA8cHAMADxwcBAA/v7+/v7+Ch8AAAG0AICA//8KrqJCOBgIuA8CAgICAgAAHz9x4OXg6KANKigoKAAAGLi4ODg/vwAZpb2hnQAADB0dAQ0dnQHHKSkpJwAA+PzOxsbGxgBJSklIOwAAAAEDAwMB8DCQAACAAAAA/seDg4PG/Ofg4ODgcT8fAAAHAgICAjk4ODg4uLg4AAAxSnlAO93d3d3d3d3dAACgOCCgGM78+MDU3MTFAAAwRCQUY/EDBwd3NxNxAAAojqiops6HAwMDh/78AABgkPCAcAD/AP8ADAAMAAwADAAMAAwADAAMAAwADAAAAAAAAAAAzADMAADzAPMMzAzMDMAMwAzADMAMwAzAAAAAAAAAAAAAAAAAA8MDw8wzzDPP88/zzAPMA8Pzw/MAAAAAAAAAAAADAAPwP/A/DMMMwwzDDMMMwwzDDD8MPwAAAAAAAAAAAAAAADDDMMMwzDDMMMMwwzDAMMAPzw/PAAAAAAAAAAAPAA8AwwDDAAAAAAAAAAAAwADAAAAAAAAAAAAAAAAAAAP/A/8P/w//PwM/A/wA/AD8M/wz/AD8APzA/MD8P/w/A8ADwM/Az8DPwM/AD8APwA/AD8AP/w//z//P/w/DD8MA8ADwA/MD8wPzA/MAAwADAPMA8wPzA/PD88Pz8/Pz8//A/8D/8P/w8Pzw/PA88DzwPPA88DzwPPA88Dzw/PD8AAAAAAADAAMADwAPAA8ADwAPAA8AAwAD/wD/AP8D/wP//P/88D/wP8APwA/AD8APwA/AD/A88Dz/8P/w8Pzw/PwA/AD8APwA/AD8APwA/AA/Az8DD/8P/wP/A/8AAAAAD8APwA/AD8APwA/AD8APwM/Az8DPwM/AD8APwAAAAADz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/PzAAAAAP/w//D/wP/A8ADwAPMw8zDz8PPw8DDwMPAz8DMAAAAAAA8ADwA/AD8APwA/Pz8/Pw8/Dz8DDwMPPwM/AwAAAADAP8A/AA8ADwAPAA8ADwAPwD/AP//8//z/8P/wAAAAAAAAAAAAPwA/AAwADAAMAAwADAAMAAwADAAAAAAAAAAAAAAAAA8DDwMwzDDMP8M/wzAAMAAPzw/PAAAAAAAAAAAAAAAAzADMAA/AD8AMAAwAzADMAAPAA8AAAAAAAAAAAAAAAAAPAA8AMDAwMAwwDDADMAMwPA88DwAAAAAAAAAAAAAAAAzADMDA/MD8zMDMwMzAzMDMPMw8AAAAAAAAAAAAAAAAPAA8AMMAwwD/AP8AwADAAD8APwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABlABdIZQEXSA=="}, {"name": "keypad", "kind": "test", "hint": "1 = EX9E, 2 = EXA1, 3 = FX0A", "data": "EwxgAOChEgRwAUAQAO4SBGUAoiLxVaKC8VUSIkMB0BIiAgAA9R71HvUe9R7xZWMA8xX0BzQAEkSkI9ASZAr0FWQBg0NkDuSeElJFABJSdf8SHGQP5J4SYJUgEmB1ARIchlBkCuShEoBkAHIBdAHknhJ4hkB2/xKAVCASbHL/EjIiAgAA9h72HvYe9h5kAvQe8WVkEIBBoprxVQAA/GUjAkEAAO6AECMCQgAA7oAgIwJDAADugDAjAkQAAO6AQCMCRQAA7oBQIwJGAADugGAjAkcAAO6AcCMCSAAA7oCAIwJJAADugJAjAkoAAO6AoCMCSwAA7oCwIwJMAADugMAjAgDupCfwHt3kfQQA7gDgof/wZUABE1RAAhNYQAMTvm0KbgKk0yKcbQhuCqTfIpxtCG4PpOsinG0IbhSk9SKcajJrG6WJ2rRqOqWN2rRgpGHHYgISEGGeE1phoWDuo57xVQDgpTP/ZaQS/1VtEm4DpUMinG0SbgqlSyKcbRJuEaVTIpxtEm4YpVsinG4AI5Z+AU4QbgATjKQS/h7wZWIB7qFiAJAgE7yA4IAOpWPwHvFlpYPQFqQS/h6AIPBVAO4A4G0Gbg2lAyKcYAPwFfAK8QcxABPy4KET+ADgpCVgHmEJ0BNtEG4RpREinCIC8AoiAhMMbQqlGhP8bQilJgDgbhEinKQoYB5hCdATIgLwCiICEwwAAAAAAAAAAAAAAAAAAAAAAMDAoMCAoECg4KCg4MBAQODgIMDg4GAg4KDgICDgwCDA4IDg4OAgICDg4KDg4OAg4ECg4KDA4KDg4ICA4MCgoMDgwIDg4IDAgGCAoGCg4KCg4EBA4GAgIMCgwKCggICA4ODgoKDAoKCg4KCg4MCgwIBAoOBgwKDAoGDAIMDgQEBAoKCgYKCgoECgoODgoECgoKCgQEDgYIDgAAAAAADgAAAAAABABAsDVAQQA1gEFQO+aEw0VJRkaDRkODwACJQ8iCg8lDhkhGAADJQ8iCwIlHxoABCUQIgELJREPHhUPIwAaHA8dHSULGCMlFQ8jAAsWFiURGRkOABgZHiUSCxYeExgRABgZHiUcDxYPCx0PDgAAAAAAAAAAAAAAAAAAAAAAAiUDJQQlDQAFJQYlByUOAAglCSUKJQ8ACyUBJQwlEAAGBcQAhgCIAIQCRgJIAkQEBgQIBAQFyAXKAIoCSgQKBf+/v7+/v4KrqJCOBgIuA=="}, {"name": "beep", "kind": "test", "hint": "Hold C (keypad B) to beep", "data": "olTwZWIBgwBkC2ocawyiVPIe8WWiZ9q38BjwFSIs2rfxFSIscgJSMBIOEgDkoRI48AcwABIsAO5gAGE8YgsA4KJn2rfxGOKhEkTat/AY4p4STBJAEwoFCgUKFB4FHgUeFAoFCgUKPBkqyIvIKhk="}];
+  const KEY_MAP = {                      // keyboard -> CHIP-8 key (positions, not labels)
+    "1": 0x1, "2": 0x2, "3": 0x3, "4": 0xC,
+    "q": 0x4, "w": 0x5, "e": 0x6, "r": 0xD,
+    "a": 0x7, "s": 0x8, "d": 0x9, "f": 0xE,
+    "z": 0xA, "x": 0x0, "c": 0xB, "v": 0xF,
+  };
+  const PAD_ORDER = [0x1,0x2,0x3,0xC, 0x4,0x5,0x6,0xD, 0x7,0x8,0x9,0xE, 0xA,0x0,0xB,0xF];
+  const PAD_KEYS  = ["1","2","3","4","Q","W","E","R","A","S","D","F","Z","X","C","V"];
+
+  const canvas = document.getElementById("screen"), ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(64, 32);
+  const $ = id => document.getElementById(id);
+  let chip = null, currentRom = null, paused = false, ipf = 11, soundOn = true;
+  const padButtons = {};
+
+  // Screen: purple on black (Team G colours)
+  function render() {
+    for (let i = 0; i < 64 * 32; i++) {
+      const on = chip.display[i], p = i * 4;
+      image.data[p] = on ? 160 : 0; image.data[p + 1] = on ? 32 : 0;
+      image.data[p + 2] = on ? 240 : 0; image.data[p + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  // Sound: a 440 Hz tone while the sound timer is above zero
+  // Sound: one 440 Hz tone that runs silently from the first click or key press;
+  // the sound timer only turns its volume up and down. Browsers (and Claude's
+  // page viewer) only allow audio to start during a click or key press.
+  let audio = null, gain = null, beeping = false;
+  function unlockAudio() {
+    try {
+      if (!audio) {
+        audio = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audio.createOscillator();
+        gain = audio.createGain();
+        osc.type = "square"; osc.frequency.value = 440; gain.gain.value = 0;
+        osc.connect(gain).connect(audio.destination);
+        osc.start();
+      }
+      if (audio.state === "suspended") audio.resume().catch(() => {});
+    } catch (e) { /* no audio available: play silently */ }
+  }
+  document.addEventListener("pointerdown", unlockAudio, true);
+  document.addEventListener("keydown", unlockAudio, true);
+  function beep(on) {
+    on = on && soundOn;
+    if (!gain || on === beeping) return;
+    beeping = on;
+    gain.gain.setTargetAtTime(on ? 0.15 : 0, audio.currentTime, 0.005);
+  }
+  function testBeep() {
+    unlockAudio();
+    if (!gain) return;
+    gain.gain.setTargetAtTime(0.15, audio.currentTime, 0.005);
+    gain.gain.setTargetAtTime(0, audio.currentTime + 0.15, 0.005);
+  }
+
+  function showState() {
+    $("state").innerHTML =
+      `<b>PC</b> ${hex(chip.PC, 3)} &nbsp;<b>I</b> ${hex(chip.I, 3)} &nbsp;<b>SP</b> ${chip.stack.length}<br>` +
+      `<b>DT</b> ${chip.delayTimer} &nbsp;<b>ST</b> ${chip.soundTimer} &nbsp;<b>op</b> ${hex((chip.memory[chip.PC] << 8) | chip.memory[chip.PC + 1], 4)}<br>` +
+      `<b>run</b> ${chip.instructions.toLocaleString()} instr${chip.waitingForKey ? " · waiting for key" : ""}`;
+    let html = "";
+    for (let i = 0; i < 16; i++) html += `<span><b>V${i.toString(16).toUpperCase()}</b> ${hex(chip.V[i], 2)}</span>`;
+    $("regs").innerHTML = html;
+  }
+  const hex = (v, w) => v.toString(16).toUpperCase().padStart(w, "0");
+
+  function overlay() {
+    $("overlay").innerHTML = paused ? "<b>Paused · N steps one instruction</b>" : "";
+    $("pauseBtn").textContent = paused ? "Resume" : "Pause";
+    $("pauseBtn").classList.toggle("on", paused);
+  }
+
+  function load(rom) {
+    currentRom = rom;
+    chip = new Chip8(rom.bytes);
+    paused = false; overlay();
+    $("hint").textContent = rom.hint || "";
+    render(); showState();
+  }
+
+  function press(key, down) {
+    chip.setKey(key, down);
+    padButtons[key].classList.toggle("down", down);
+  }
+
+  // Build the on-screen keypad (mouse and touch)
+  PAD_ORDER.forEach((key, i) => {
+    const b = document.createElement("button");
+    b.innerHTML = `${key.toString(16).toUpperCase()}<small>${PAD_KEYS[i]}</small>`;
+    b.setAttribute("aria-label", "Key " + key.toString(16).toUpperCase());
+    const down = e => { e.preventDefault(); press(key, true); };
+    const up = e => { e.preventDefault(); if (chip.keys[key]) press(key, false); };
+    b.addEventListener("pointerdown", down);
+    b.addEventListener("pointerup", up);
+    b.addEventListener("pointerleave", up);
+    b.addEventListener("pointercancel", up);
+    padButtons[key] = b;
+    $("keypad").appendChild(b);
+  });
+
+  // ROM list
+  const decode = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  ROMS.forEach(r => { r.bytes = decode(r.data); });
+  const groups = { game: "Games", test: "Test programs" };
+  Object.entries(groups).forEach(([kind, label]) => {
+    const g = document.createElement("optgroup"); g.label = label;
+    ROMS.forEach((r, i) => { if (r.kind === kind) { const o = new Option(r.name, i); g.appendChild(o); } });
+    $("romSelect").appendChild(g);
+  });
+  $("romSelect").addEventListener("change", e => { load(ROMS[e.target.value]); e.target.blur(); });
+
+  $("fileInput").addEventListener("change", e => {
+    const f = e.target.files[0]; if (!f) return;
+    f.arrayBuffer().then(buf => {
+      const bytes = new Uint8Array(buf);
+      if (bytes.length > 4096 - PROGRAM_START) { $("hint").textContent = "That file is too big for CHIP-8 memory."; return; }
+      load({ name: f.name, bytes, hint: "Loaded " + f.name + " (" + bytes.length + " bytes)" });
+    });
+    e.target.value = "";
+  });
+
+  // Buttons
+  const doStep = () => { if (paused) { chip.waitingForKey || chip.step(); render(); showState(); } };
+  $("pauseBtn").onclick = () => { paused = !paused; overlay(); };
+  $("stepBtn").onclick = doStep;
+  $("resetBtn").onclick = () => load(currentRom);
+  $("soundBtn").onclick = () => {
+    soundOn = !soundOn; $("soundBtn").textContent = soundOn ? "Sound on" : "Sound off";
+    $("soundBtn").classList.toggle("on", soundOn);
+    if (soundOn) testBeep(); else { beeping = true; beep(false); }
+  };
+  const setSpeed = v => { ipf = Math.max(1, Math.min(40, v)); $("ipf").value = ipf; $("ipfLabel").textContent = ipf; };
+  $("ipf").addEventListener("input", e => setSpeed(+e.target.value));
+
+  // Keyboard
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k in KEY_MAP) { e.preventDefault(); if (!e.repeat) press(KEY_MAP[k], true); }
+    else if (k === "p") { paused = !paused; overlay(); }
+    else if (k === "n") doStep();
+    else if (k === "backspace") { e.preventDefault(); load(currentRom); }
+    else if (k === "+" || k === "=") setSpeed(ipf + 1);
+    else if (k === "-") setSpeed(ipf - 1);
+  });
+  document.addEventListener("keyup", e => {
+    const k = e.key.toLowerCase();
+    if (k in KEY_MAP) press(KEY_MAP[k], false);
+  });
+  window.addEventListener("blur", () => { for (let k = 0; k < 16; k++) if (chip.keys[k]) press(k, false); });
+
+  // Main loop: 60 frames per second, whatever the screen's refresh rate
+  let last = performance.now(), acc = 0, uiTick = 0;
+  function loop(now) {
+    acc += Math.min(now - last, 250); last = now;
+    while (acc >= 1000 / 60) {
+      if (!paused) chip.frame(ipf);
+      acc -= 1000 / 60;
+    }
+    beep(!paused && chip.soundTimer > 0);
+    render();
+    if (++uiTick % 6 === 0 || paused) showState();
+    requestAnimationFrame(loop);
+  }
+
+  load(ROMS[0]);
+  requestAnimationFrame(loop);
+}
+
+if (typeof module !== "undefined") module.exports = { Chip8 };
+</script>
+</body>
+</html>
