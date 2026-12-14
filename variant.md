@@ -1,5 +1,3 @@
-
-
 # Variant Sheet: Team G (keep private)
 
 ## Extra instruction: 8XYF
@@ -20,10 +18,10 @@
 
 ## Team
 - CPU (Person A): Adolat Gharibshoeva
-- Input/output (Person B):
+- Input/output (Person B): Farahnoz Ahmadkhonova
 - Performance: shared (A: CPI and pipeline, B: cache)
 
 ## Games to analyse (week 3)
-1.
-2.
-3.
+1. Br8kout
+2. Snake
+3. Tank
