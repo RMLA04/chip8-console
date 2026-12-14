@@ -1,8 +1,33 @@
 
 import random
-from collections import OrderedDict
 
 from .trace import trace_instruction
+
+# Cycle costs from the brief (week 3) and the Team G variant sheet
+DXYN_COST_PER_ROW = 2
+
+
+def instruction_cycles(opcode):
+    """Cycles one instruction costs on our multi-cycle CPU (no pipeline, no cache).
+
+    arithmetic/logic 1, jumps and skips 2, call and return 3,
+    FX55/FX65/FX33 1 + 1 per byte, DXYN 1 + 2 per row (Team G).
+    """
+    first = opcode >> 12
+    x = (opcode >> 8) & 0xF
+    low = opcode & 0xFF
+
+    if opcode == 0x00EE or first == 0x2:              # return, call
+        return 3
+    if first in (0x1, 0xB, 0x3, 0x4, 0x5, 0x9, 0xE):  # jumps and skips
+        return 2
+    if first == 0xD:                                   # draw: 1 + 2 per row
+        return 1 + DXYN_COST_PER_ROW * (opcode & 0xF)
+    if first == 0xF and low == 0x33:                   # BCD writes 3 bytes
+        return 1 + 3
+    if first == 0xF and low in (0x55, 0x65):           # X + 1 bytes
+        return 1 + (x + 1)
+    return 1                                           # everything else
 
 
 class CPU:
@@ -14,14 +39,9 @@ class CPU:
         self.pressed_key = None      # FX0A: key pressed, waiting for its release
         self.drew_sprite = False     # set by DXYN, cleared by the main loop each frame
 
-        # Performance counters
+        # Total cycles, using the brief's cost for each instruction.
+        # (The cache is simulated separately, in analysis/cache_sim.py.)
         self.cycles = 0
-        self.cache_hits = 0
-        self.cache_misses = 0
-
-        # Instruction cache with LRU replacement
-        self.cache_capacity = 64
-        self.instruction_cache = OrderedDict()
 
         # Off by default: printing every instruction makes games far too slow
         self.trace_enabled = False
@@ -79,20 +99,6 @@ class CPU:
 
         opcode = self.fetch()
 
-        # Instruction cache lookup
-        if instruction_pc in self.instruction_cache:
-            self.cache_hits += 1
-            self.instruction_cache.move_to_end(instruction_pc)
-            cache_miss = False
-        else:
-            self.cache_misses += 1
-            cache_miss = True
-
-            self.instruction_cache[instruction_pc] = opcode
-
-            if len(self.instruction_cache) > self.cache_capacity:
-                self.instruction_cache.popitem(last=False)
-
         # Instruction tracing
         if self.trace_enabled:
             trace_instruction(
@@ -111,18 +117,7 @@ class CPU:
                 f"{';'.join(f'{a:03X}' for a in self.writes)}\n"
             )
 
-        # Base instruction cost
-        instruction_cycles = 1
-
-        # Cache miss penalty
-        if cache_miss:
-            instruction_cycles += 35
-
-        # DXYN costs 1 + 2N cycles
-        if opcode & 0xF000 == 0xD000:
-            instruction_cycles += 2 * (opcode & 0x000F)
-
-        self.cycles += instruction_cycles
+        self.cycles += instruction_cycles(opcode)
 
         return True
 

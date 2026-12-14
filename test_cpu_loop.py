@@ -48,8 +48,9 @@ machine.memory[0x200:0x202] = [0xD0, 0x11]
 
 cpu.step()
 
-print("Cycles:", cpu.cycles, "(expected 2)")
-print("Passed:", cpu.cycles == 2)
+# Team G: DXYN costs 1 + 2 cycles per row, so 1 row = 3 cycles
+print("Cycles:", cpu.cycles, "(expected 3)")
+print("Passed:", cpu.cycles == 3)
 
 
 print("\nTEST 3: FX0A pauses execution")

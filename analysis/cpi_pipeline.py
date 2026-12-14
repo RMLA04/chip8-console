@@ -16,9 +16,12 @@ import csv
 import os
 import sys
 
+# Use the CPU's own cycle costs, so the emulator and the analysis always agree
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from chip8.cpu import instruction_cycles  # noqa: E402
+
 # --- Numbers from the brief and the Team G variant sheet ---------------------
 CLOCK_HZ = 1_000_000          # 1 MHz, so one cycle = 1 microsecond
-DXYN_COST_PER_ROW = 2         # Team G: DXYN costs 1 + 2N cycles
 TAKEN_BRANCH_PENALTY = 2      # pipeline: 2 lost cycles per taken jump or skip
 LOAD_USE_STALL = 1            # pipeline: 1 stall when the next instruction uses a loaded register
 PIPELINE_STAGES = 5
@@ -60,22 +63,6 @@ def classify(op):
             return "data transfer", "memory"
     # 6XNN, 7XNN, 8XYN, ANNN, CXNN, FX07, FX15, FX18, FX1E, FX29
     return "arithmetic/logic", "alu"
-
-
-def cycles(op, kind):
-    """Cycle cost of one instruction on the multi-cycle (non-pipelined) CPU."""
-    x = (op >> 8) & 0xF
-    if kind in ("jump", "skip"):
-        return 2
-    if kind in ("call", "return"):
-        return 3
-    if kind == "memory":
-        low = op & 0xFF
-        nbytes = 3 if low == 0x33 else x + 1     # FX33 writes 3 bytes, FX55/FX65 X+1
-        return 1 + nbytes
-    if kind == "draw":
-        return 1 + DXYN_COST_PER_ROW * (op & 0xF)
-    return 1                                     # arithmetic/logic, clear, wait key
 
 
 # --- 2. Registers, for the load-use stall -----------------------------------
@@ -124,7 +111,7 @@ def analyse(path):
     for i, (pc, op) in enumerate(rows):
         group, kind = classify(op)
         groups[group] += 1
-        total_cycles += cycles(op, kind)
+        total_cycles += instruction_cycles(op)   # brief's costs, from chip8/cpu.py
 
         # Taken jump or skip: the next instruction is not at PC + 2
         if group == "control" and kind != "wait key" and i + 1 < len(rows):

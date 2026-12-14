@@ -1,0 +1,69 @@
+8XYF test program (Team G extra instruction)
+=============================================
+8XYF: VX = VX / VY (whole number), VF = remainder. If VY = 0, VX = VF = 0xFF.
+
+Run:  python main.py tests/8xyf_test.ch8
+
+Expected screen (quotient, then remainder, as 3-digit decimal numbers):
+  003 002     test 1: 17 / 5  = 3 remainder 2
+  255 255     test 2: 200 / 0 = both 0xFF (division by zero)
+  028 004     test 3: 200 / 7 = 28 remainder 4
+  001         test 4: 8FYF, X is VF itself: 9 / 2, VF ends with the remainder 1
+
+The PRINT subroutine at 24E turns a number into 3 digits with FX33
+(decimal digits), loads them with F265, and draws each with FX29 + DXYN.
+
+Address  Opcode  Meaning
+-------  ------  -------
+  200    00E0   clear the screen
+  202    6C02   VC = 2      x position of the text
+  204    6D02   VD = 2      y position of the text
+  206    6A11   VA = 17     test 1: 17 / 5
+  208    6B05   VB = 5
+  20A    8ABF   8XYF: VA = VA / VB = 3, VF = remainder = 2
+  20C    8EF0   VE = VF     save the remainder (drawing changes VF)
+  20E    224E   call PRINT: shows VA as 3 digits -> 003
+  210    7C04   VC += 4     gap
+  212    8AE0   VA = VE     the remainder
+  214    224E   call PRINT -> 002
+  216    6C02   VC = 2      next line
+  218    7D08   VD += 8
+  21A    6AC8   VA = 200    test 2: divide by zero
+  21C    6B00   VB = 0
+  21E    8ABF   8XYF: VY = 0, so VA = 0xFF and VF = 0xFF
+  220    8EF0   VE = VF
+  222    224E   call PRINT -> 255
+  224    7C04   VC += 4
+  226    8AE0   VA = VE
+  228    224E   call PRINT -> 255
+  22A    6C02   VC = 2      next line
+  22C    7D08   VD += 8
+  22E    6AC8   VA = 200    test 3: 200 / 7
+  230    6B07   VB = 7
+  232    8ABF   8XYF: VA = 28, VF = 4
+  234    8EF0   VE = VF
+  236    224E   call PRINT -> 028
+  238    7C04   VC += 4
+  23A    8AE0   VA = VE
+  23C    224E   call PRINT -> 004
+  23E    6C02   VC = 2      next line
+  240    7D08   VD += 8
+  242    6F09   VF = 9      test 4: X is VF itself, 9 / 2
+  244    6B02   VB = 2
+  246    8FBF   8XYF with X = F: quotient 4 is written, then VF = remainder 1 (written last)
+  248    8AF0   VA = VF
+  24A    224E   call PRINT -> 001
+  24C    124C   jump to itself: stop here, keep the result on screen
+  24E    A3F0   PRINT: I = 0x3F0 (free scratch memory)
+  250    FA33   store the 3 decimal digits of VA at I, I+1, I+2
+  252    F265   load them into V0, V1, V2
+  254    F029   I = font character for V0 (hundreds)
+  256    DCD5   draw it at (VC, VD), 5 rows
+  258    7C05   VC += 5
+  25A    F129   I = font character for V1 (tens)
+  25C    DCD5   draw it
+  25E    7C05   VC += 5
+  260    F229   I = font character for V2 (ones)
+  262    DCD5   draw it
+  264    7C05   VC += 5
+  266    00EE   return
